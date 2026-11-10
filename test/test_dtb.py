@@ -528,6 +528,7 @@ def test_get_parsed_irqs_riscv_groups_by_one(blob, fdt):
     arch.is_arm.return_value = False
     arch.is_riscv.return_value = True
     fdt.getprop.return_value = struct.pack(">2I", 5, 7)
+    blob.get_interrupt_parent = MagicMock(return_value=None)
     with patch.object(
         dtb_module, "_parse_irq", side_effect=lambda a, c: ("irq", tuple(c))
     ):

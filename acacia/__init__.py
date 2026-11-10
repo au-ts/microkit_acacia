@@ -19,7 +19,7 @@ from .cspace import (
     VSpaceCapMap,
 )
 from .dtb import DeviceTreeBlob, DTBNode
-from .irq import IRQ, ConventionalIRQ, IrqIoapic, IrqMsi
+from .irq import IRQ, ConventionalIRQ, IrqIoapic, IrqMsi, ImsicIRQ
 from .memory import Map, MemoryRegion
 from .pd import (
     ProtectionDomain,

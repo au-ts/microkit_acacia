@@ -277,6 +277,28 @@ class DeviceTreeBlob:
             n for n in self.nodes.values() if compatible_str in self.get_compatible(n)
         ]
 
+    def get_imsic(self, arch: Arch, hart: int) -> Tuple[int, int]:
+        """
+        Return a hart's supervisor interrupt-file MMIO page and minor identity limit.
+        """
+        for node in self.get_nodes_by_compatible("riscv,imsics"):
+            cells = self.get_node_prop(node, "interrupts-extended").as_uint32_list()
+            guest = self.get_node_prop(node, "riscv,guest-index-bits")
+            stride = 4096 << (guest.as_uint32() if guest is not None else 0)
+            for file_index, (phandle, irq) in enumerate(zip(cells[::2], cells[1::2])):
+                if irq != 9:
+                    continue
+                intc_offset = self.fdt.node_offset_by_phandle(phandle)
+                cpu = self.get_node_parent(self.nodes[intc_offset])
+                if self.get_node_regs(cpu)[0][0] != hart:
+                    continue
+                offset = file_index * stride
+                for base, size in self.get_node_regs(node):
+                    if offset < size:
+                        return self.get_reg_paddr(arch, node, base + offset), self.get_node_prop(node, "riscv,num-ids").as_uint32()
+                    offset -= (size + stride - 1) & ~(stride - 1)
+        raise ValueError(f'Hart {hart} has no supervisor IMSIC file')
+
     def get_node_by_path(self, path_str: str) -> DTBNode:
         """
         Given a path string (e.g. /soc/serial@3002000), attempt to find a matching node.
@@ -381,6 +403,18 @@ class DeviceTreeBlob:
         num_u32s = len(irqs_raw) // 4
         return struct.unpack(f">{num_u32s}I", irqs_raw)
 
+    def get_interrupt_parent(self, node: DTBNode) -> Optional[DTBNode]:
+        """
+        Resolve a wired device's interrupt parent.
+        """
+        while True:
+            prop = self.get_node_prop(node, "interrupt-parent")
+            if prop is not None:
+                return self.nodes[self.fdt.node_offset_by_phandle(prop.as_uint32())]
+            if node.path == "/":
+                return None
+            node = self.get_node_parent(node)
+
     def get_parsed_irqs(self, node: DTBNode, arch: Arch) -> Sequence[IRQ]:
         """
         Parses the 'interrupts' property of a node into a list of IRQ objects.
@@ -389,10 +423,14 @@ class DeviceTreeBlob:
         raw_irqs = self.get_node_irqs(node)
         if raw_irqs is None:
             return parsed
+        controller = self.get_interrupt_parent(node) if arch.is_riscv() else None
+        aplic = controller is not None and "riscv,aplic" in self.get_compatible(controller)
 
         # Determine number of cells per interrupt based on architecture
         # Zig logic implies hardcoding expected cells
         min_cells_per_irq = 3 if arch.is_arm() else 1 if arch.is_riscv() else 0
+        if aplic:
+            min_cells_per_irq = 2
 
         if min_cells_per_irq == 0:
             raise RuntimeError("Unsupported architecture for IRQ parsing")
@@ -408,7 +446,13 @@ class DeviceTreeBlob:
 
         for i in range(0, len(raw_irqs), min_cells_per_irq):
             irq_cells = list(raw_irqs[i : i + min_cells_per_irq])
-            parsed.append(_parse_irq(arch, irq_cells))
+            if aplic:
+                source, flags = irq_cells
+                trigger = {1: IRQ.Trigger.EDGE, 2: IRQ.Trigger.EDGE_FALLING,
+                           4: IRQ.Trigger.LEVEL, 8: IRQ.Trigger.LEVEL_LOW}[flags]
+                parsed.append(ConventionalIRQ(source, trigger, source=source))
+            else:
+                parsed.append(_parse_irq(arch, irq_cells))
 
         return parsed
 

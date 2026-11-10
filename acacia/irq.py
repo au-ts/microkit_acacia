@@ -32,9 +32,12 @@ class IRQ:
     class Trigger(Enum):
         EDGE = 1
         LEVEL = 2
+        EDGE_FALLING = 3
+        LEVEL_LOW = 4
 
         def __str__(self):
-            return "edge" if self.value == self.EDGE.value else "level"
+            return {self.EDGE: "edge", self.LEVEL: "level",
+                    self.EDGE_FALLING: "edge-falling", self.LEVEL_LOW: "level-low"}[self]
 
     def __init__(self, irq: int, id: Optional[int] = None):
         if id is not None:
@@ -68,11 +71,12 @@ class ConventionalIRQ(IRQ):
     If using this class in a subsystem build hook, you should NEVER manually assign IDs.
     """
 
-    def __init__(self, irq_num: int, trigger: IRQ.Trigger, id: Optional[int] = None):
-        require_non_negative(irq_num, "IRQ number")
+    def __init__(self, irq_num: int, trigger: IRQ.Trigger, id: Optional[int] = None, source: Optional[int] = None):
+        require_non_negative(irq_num, "IRQ number")     
         super().__init__(irq_num, id=id)
         self.irq_num = irq_num
         self._trigger = trigger
+        self.source = source
 
     def render(self, parent: et.Element):
         if self.id is None:
@@ -81,6 +85,8 @@ class ConventionalIRQ(IRQ):
         irq.set("irq", str(self.irq_num))
         irq.set("id", str(self.id))
         irq.set("trigger", str(self.trigger))
+        if self.source is not None:
+            irq.set("source", str(self.source))
 
     @property
     def number(self):
@@ -222,3 +228,13 @@ class IrqMsi(IRQ):
             f"<IrqIOAPIC id={self.id}, {self.pci_dev_str}, vector={self.vector},"
             f"handle={self.irq}>"
         )
+
+class ImsicIRQ(ConventionalIRQ):
+    """
+    An IMSIC minor identity in an interrupt file
+    """
+    def __init__(self, irq_num: int, id: Optional[int] = None):
+        super().__init__(irq_num, IRQ.Trigger.EDGE, id=id)
+
+    def render(self, parent: et.Element):
+        et.SubElement(parent, "irq", irq=str(self.number), id=str(self.id))
