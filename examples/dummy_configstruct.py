@@ -176,9 +176,7 @@ for s in structs:
 
 # Look up the driver's resource struct type in its DWARF
 print("DWARF type matching config of dummy i2c driver:")
-driver_ctype = find_ctype_by_name(
-    r.files[structs[0].target_file], structs[0].type_name
-)
+driver_ctype = find_ctype_by_name(r.files[structs[0].target_file], structs[0].type_name)
 print(driver_ctype)
 
 # try find i2c configs structs
