@@ -529,6 +529,18 @@ class ConfigStruct:
         if self.empty and len(fields):
             raise ValueError("Empty config structs cannot have fields!")
 
+        for k, v in fields.items():
+            if isinstance(v, str) and not v.isascii():
+                raise ValueError(
+                    f"Config struct strings (fields[{k}]) can only contain ASCII encodings!"
+                )
+
+            # This may be overcautious, but our DWARF code absolutely is not designed for unicode...
+            if isinstance(k, str) and not k.isascii():
+                raise ValueError(
+                    f"Struct field names [{k}] can only contain ASCII encodings!"
+                )
+
         self.fields = fields
         self.type_name = type_name
         self.section_name = section_name
