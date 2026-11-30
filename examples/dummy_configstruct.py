@@ -17,7 +17,7 @@ from acacia import (
     ConfigStructResolver,
 )
 from acacia.arch import aarch64
-from acacia.configstruct import CType
+from acacia.configstruct import find_ctype_by_name
 from acacia.irq import IRQ, ConventionalIRQ
 from acacia.subsystem import build_hook
 
@@ -79,7 +79,7 @@ class DummyI2C(Subsystem):
         super().__init__(sdf, "i2c")
         self.driver = None
         self.sdf = sdf
-        self.magic = "dmi2c"
+        self.magic = "i2c"
         self.irq_type = irq_type
         self.construct_infrastructure(200)
 
@@ -176,7 +176,7 @@ for s in structs:
 
 # Look up the driver's resource struct type in its DWARF
 print("DWARF type matching config of dummy i2c driver:")
-driver_ctype = CType.find_type_by_name(
+driver_ctype = find_ctype_by_name(
     r.files[structs[0].target_file], structs[0].type_name
 )
 print(driver_ctype)
