@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import xml.etree.ElementTree as et
-from dataclasses import dataclass
 from typing import Optional, Set, Union
 
 from .arch import LargePage, PageSize, SmallPage
@@ -149,22 +148,73 @@ class Map:
     align the assigned virtual address to a large or huge page boundary to enable optimisations.
     """
 
-    @dataclass(frozen=True)
     class Permissions:
-        r: bool = False
-        w: bool = False
-        x: bool = False
+        """
+        Access permissions for a `Map`: any combination of read, write and execute,
+        except write-only.
+
+        You may optionally construct this class with a string rather than specifying r/w/x as bools.
+
+        I.e. `p = Map.Permissions("rw")` instead of `p = Map.Permissions(r=True, w=True)`.
+
+        Instances are immutable and compare equal if their flags match.
+        """
+
+        r: bool
+        w: bool
+        x: bool
+
+        def __init__(
+            self,
+            perms: Optional[str] = None,
+            *,
+            r: Optional[bool] = None,
+            w: Optional[bool] = None,
+            x: Optional[bool] = None,
+        ):
+            flags = (r, w, x)
+            if perms is not None:
+                if any(f is not None for f in flags):
+                    raise TypeError(
+                        "Give Permissions either a string or r/w/x flags, not both!"
+                    )
+                if not isinstance(perms, str):
+                    raise TypeError(
+                        f"Permissions string must be a str, not {type(perms).__name__}!"
+                    )
+                perms = perms.lower()
+                # "nothing but r, w, and x please"
+                if not set(perms) <= set("rwx"):
+                    raise ValueError(
+                        "Only r, w, and x are valid permissions string members!"
+                    )
+                r, w, x = ("r" in perms), ("w" in perms), ("x" in perms)
+            else:
+                for name, f in zip("rwx", flags):
+                    if f is not None and not isinstance(f, bool):
+                        raise TypeError(
+                            f"Permission flag {name} must be a bool, not {type(f).__name__}!"
+                        )
+                r, w, x = (bool(f) for f in flags)
+
+            # Write-only is invalid in Microkit
+            if w and not r and not x:
+                raise ValueError("Cannot define write-only pages!")
+
+            self.r = r
+            self.w = w
+            self.x = x
+
+        def __eq__(self, other) -> bool:
+            if not isinstance(other, Map.Permissions):
+                return NotImplemented
+            return (self.r, self.w, self.x) == (other.r, other.w, other.x)
 
         def __str__(self):
             # "if [r,w,x] in thing, include corresponding char"
             return "".join(
                 [e[1] for e in zip([self.r, self.w, self.x], ["r", "w", "x"]) if e[0]]
             )
-
-        def __post_init__(self):
-            # Don't let users define write-only pages.
-            if not self.r and not self.x and self.w:
-                raise ValueError("Cannot define write-only pages!")
 
         def __repr__(self) -> str:
             return str(self)
@@ -188,16 +238,8 @@ class Map:
         if not mr.sdf.arch.addr_is_page_aligned(vaddr):
             raise RuntimeError(f"{vaddr} of map is not page aligned, invalid!")
 
-        # Handle instantiating permissions from string
-        if type(permissions) is str:
-            permissions = permissions.lower()
-            # "nothing but r, w, and x please"
-            if len(set(permissions).difference((set("rwx")))) != 0:
-                raise ValueError(
-                    "Only r, w, and x are valid permissions string members!"
-                )
-            _p = permissions
-            permissions = Map.Permissions(r="r" in _p, w="w" in _p, x="x" in _p)
+        if not isinstance(permissions, Map.Permissions):
+            permissions = Map.Permissions(permissions)
         self.perms = permissions
         self.setvar_vaddr = setvar_vaddr
         if mr.can_be_largepage_optimised() and not LargePage.addr_is_aligned(vaddr):
