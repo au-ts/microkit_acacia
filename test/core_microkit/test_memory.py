@@ -93,6 +93,46 @@ class TestMapPermissions:
         p = Map.Permissions(r=True, w=False, x=False)
         assert str(p) == "r"
 
+    def test_from_string(self):
+        p = Map.Permissions("rwx")
+        assert p.r and p.w and p.x
+        p = Map.Permissions("rx")
+        assert p.r and not p.w and p.x
+
+    def test_from_string_case_insensitive(self):
+        assert Map.Permissions("RW") == Map.Permissions(r=True, w=True)
+
+    def test_string_and_flags_equivalent(self):
+        assert Map.Permissions("rw") == Map.Permissions(r=True, w=True, x=False)
+        assert Map.Permissions("r") != Map.Permissions("rw")
+
+    def test_string_roundtrip(self):
+        for s in ("r", "rw", "rx", "rwx", "x", "wx"):
+            assert str(Map.Permissions(s)) == s
+
+    def test_default_is_no_permissions(self):
+        assert str(Map.Permissions()) == ""
+
+    def test_invalid_string_char_rejected(self):
+        with pytest.raises(ValueError, match="Only r, w, and x"):
+            Map.Permissions("rwxc")
+
+    def test_write_only_string_rejected(self):
+        with pytest.raises(ValueError, match="write-only"):
+            Map.Permissions("w")
+
+    def test_string_and_flags_together_rejected(self):
+        with pytest.raises(TypeError, match="not both"):
+            Map.Permissions("r", w=True)
+
+    def test_non_string_rejected(self):
+        with pytest.raises(TypeError, match="must be a str"):
+            Map.Permissions(True)  # type: ignore[arg-type]
+
+    def test_non_bool_flag_rejected(self):
+        with pytest.raises(TypeError, match="must be a bool"):
+            Map.Permissions(r="false")  # type: ignore[arg-type]
+
 
 class TestMap:
     def test_negative_vaddr_rejected(self, sdf):
@@ -110,6 +150,12 @@ class TestMap:
         mr = MemoryRegion(sdf, "test", 0x1000)
         m = Map(mr, 0x40000000, "rw")
         assert m.perms.r and m.perms.w and not m.perms.x
+
+    def test_permissions_object_kept(self, sdf):
+        mr = MemoryRegion(sdf, "test", 0x1000)
+        p = Map.Permissions(r=True, x=True)
+        m = Map(mr, 0x40000000, p)
+        assert m.perms is p
 
     def test_permissions_string_too_long(self, sdf):
         mr = MemoryRegion(sdf, "test", 0x1000)
