@@ -118,29 +118,10 @@ class DummyI2C(Subsystem):
         self.irq_id = self.driver.add_irq(dev_irq)
 
     def generate_config_structs(self):
-        # This is just for testing, so we take the laziest option.
-        # 1. driver just needs resources, ignore real config structs
-        # 2. clients just get their config struct
         devresource = DeviceResourcesFactory(
             self.magic, [self.dev_mem], [self.irq_id], self.driver.prog_image
         )
-        print(f"dev = {devresource}")
-
-        # clients just need a trivial config struct with channel
-        def client_struct_factory(client_pd, n):
-            end = next(x.end_a for x in self.channels if x.end_a.pd is client_pd)
-            ch_id = end.ch_id
-            fields = {"driver_id": ch_id}
-            return ConfigStruct(
-                fields,
-                "i2c_client_config_t",
-                "i2c_client_config",
-                client_pd.prog_image,
-            )
-
-        # client_structs = [client_struct_factory(c,n) for n,c in enumerate(self.clients)]
-        client_structs = []
-        return [devresource] + client_structs
+        return [devresource]
 
 
 sdf = System(aarch64, paddr_top=0x100000000)
