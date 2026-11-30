@@ -511,7 +511,7 @@ class ConfigStruct:
         self,
         fields: Dict[str, Any],
         type_name: Optional[str] = None,
-        section_name: Optional[pathlib.Path] = None,
+        section_name: Optional[str] = None,
         target_file: Optional[pathlib.Path] = None,
         empty: bool = False,
     ):
@@ -885,7 +885,7 @@ class ConfigStructResolver:
                     json.dump(
                         {
                             "type_name": config_struct.type_name,
-                            "section_name": str(config_struct.section_name),
+                            "section_name": config_struct.section_name,
                             "target_file": str(config_struct.target_file),
                             "empty": config_struct.empty,
                             "fields": {
