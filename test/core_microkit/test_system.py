@@ -690,3 +690,40 @@ class TestStateBehaviour:
             match="Cannot add subsystems to System after the specification stage ends!",
         ):
             sys_._add_subsystem(subsystem)
+
+
+class TestPdsProperty:
+    @pytest.fixture
+    def sdf(self):
+        return System(aarch64, paddr_top=0x10000000)
+
+    def test_includes_children_at_any_depth(self, sdf):
+        from acacia.pd import ProtectionDomain
+
+        parent = ProtectionDomain(sdf, "parent", "parent.elf")
+        child = ProtectionDomain(sdf, "child", "child.elf")
+        grandchild = ProtectionDomain(sdf, "grandchild", "gc.elf")
+        other = ProtectionDomain(sdf, "other", "other.elf")
+        parent.add_child_pd(child)
+        child.add_child_pd(grandchild)
+        assert sdf.pds == {parent, child, grandchild, other}
+        assert sdf._top_level_pds == {parent, other}
+
+    def test_returned_set_is_a_copy(self, sdf):
+        from acacia.pd import ProtectionDomain
+
+        pd = ProtectionDomain(sdf, "pd", "pd.elf")
+        sdf.pds.clear()
+        assert sdf.pds == {pd}
+
+    def test_children_render_only_inside_parent(self, sdf):
+        from acacia.pd import ProtectionDomain
+
+        parent = ProtectionDomain(sdf, "parent", "parent.elf")
+        child = ProtectionDomain(sdf, "child", "child.elf")
+        parent.add_child_pd(child)
+        xml = sdf.render()
+        top = [e.get("name") for e in xml.findall("protection_domain")]
+        nested = [e.get("name") for e in xml.iter("protection_domain")]
+        assert top == ["parent"]
+        assert sorted(nested) == ["child", "parent"]

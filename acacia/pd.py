@@ -393,7 +393,21 @@ class ProtectionDomain(Entity):
     def add_ioport(self, ioport: IOPort):
         """
         Add an IOPort to this PD. This will automatically assign an ID if needed.
+
+        Throws a ValueError if the IOPort overlaps with any others in the system.
         """
+        # We perform this check here rather than in `IOPort` because:
+        # a. IOPort doesn't have a reference to the sdf to find other IOPorts
+        # b. We can't add the sdf to the IOPort constructor without violating our design
+        #    principle of making the core microkit objects reflect the XML hierarchy.
+        for pd in self.sdf.pds:
+            for other in pd.ioports:
+                if ioport.overlaps(other):
+                    raise ValueError(
+                        f"IOPort range [{ioport.addr:#x}, {ioport.end:#x}) overlaps "
+                        f"{other} in PD '{pd.name}'!"
+                    )
+
         desired_id = ioport.id
         assigned_ids = [iop.id for iop in self.ioports]
         if desired_id is None:
@@ -432,8 +446,8 @@ class ProtectionDomain(Entity):
                 new_child_id = child_id
             else:
                 raise RuntimeError(f"Child ID {child_id} is unavailable!")
-        # remove child from sdf.
-        self.sdf.pds.remove(child)
+        # remove child from list of top-level PDs in the XML, now renders from this PD.
+        self.sdf._top_level_pds.remove(child)
         child.child_id = new_child_id
         self.children.append(child)
         return new_child_id
