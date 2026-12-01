@@ -676,3 +676,70 @@ class TestProtectionDomainStateConstraints:
             match="Manual allocation of IDs is not allowed after assembly begins!",
         ):
             pd.add_child_pd(child, child_id=10)
+
+
+class TestIOPortOverlap:
+    """Microkit rejects overlapping I/O port ranges anywhere in the system."""
+
+    def test_overlap_same_pd(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        pd = ProtectionDomain(x86sdf, "pd", "pd.elf")
+        pd.add_ioport(IOPort(0x3F8, 8))
+        with pytest.raises(ValueError, match="overlaps .* in PD 'pd'"):
+            pd.add_ioport(IOPort(0x3FC, 8))
+        assert len(pd.ioports) == 1
+
+    def test_overlap_across_pds(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        a = ProtectionDomain(x86sdf, "a", "a.elf")
+        b = ProtectionDomain(x86sdf, "b", "b.elf")
+        a.add_ioport(IOPort(0x3F8, 8))
+        with pytest.raises(ValueError, match="in PD 'a'"):
+            b.add_ioport(IOPort(0x3F8, 1))
+        assert b.ioports == []
+
+    def test_overlap_with_child_pd(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        parent = ProtectionDomain(x86sdf, "parent", "parent.elf")
+        child = ProtectionDomain(x86sdf, "child", "child.elf")
+        grandchild = ProtectionDomain(x86sdf, "grandchild", "gc.elf")
+        parent.add_child_pd(child)
+        child.add_child_pd(grandchild)
+        grandchild.add_ioport(IOPort(0x60, 1))
+        with pytest.raises(ValueError, match="in PD 'grandchild'"):
+            parent.add_ioport(IOPort(0x60, 5))
+
+    def test_same_ioport_twice_rejected(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        a = ProtectionDomain(x86sdf, "a", "a.elf")
+        b = ProtectionDomain(x86sdf, "b", "b.elf")
+        iop = IOPort(0x3F8, 8)
+        a.add_ioport(iop)
+        with pytest.raises(ValueError, match="overlaps"):
+            b.add_ioport(iop)
+        # The failed add must not have changed the existing port's ID.
+        assert iop.id == 0
+
+    def test_failed_add_does_not_assign_id(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        pd = ProtectionDomain(x86sdf, "pd", "pd.elf")
+        pd.add_ioport(IOPort(0x3F8, 8))
+        clash = IOPort(0x3F8, 8)
+        with pytest.raises(ValueError):
+            pd.add_ioport(clash)
+        assert clash.id is None
+
+    def test_adjacent_ranges_allowed(self, x86sdf):
+        from acacia.x86 import IOPort
+
+        a = ProtectionDomain(x86sdf, "a", "a.elf")
+        b = ProtectionDomain(x86sdf, "b", "b.elf")
+        a.add_ioport(IOPort(0x3F8, 8))
+        b.add_ioport(IOPort(0x400, 8))
+        a.add_ioport(IOPort(0x3F0, 8))
+        assert len(a.ioports) == 2 and len(b.ioports) == 1

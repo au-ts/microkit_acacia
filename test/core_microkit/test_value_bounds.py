@@ -162,7 +162,7 @@ class TestProtectionDomain:
         with pytest.raises(ValueError, match="Child PD id must be non-negative"):
             parent.add_child_pd(child, child_id=-1)
         # Rejection must leave the child as a top-level PD.
-        assert child in sdf.pds
+        assert child in sdf._top_level_pds
         assert child.child_id is None
 
     def test_negative_map_start_vaddr_rejected(self):

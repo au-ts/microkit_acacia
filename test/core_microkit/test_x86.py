@@ -106,3 +106,29 @@ class TestIOPort:
         assert iop_elem.get("id") == "3"
         assert iop_elem.get("addr") == "1016"
         assert iop_elem.get("size") == "8"
+
+    def test_end(self):
+        assert IOPort(0x3F8, 0x8).end == 0x400
+
+    def test_range_past_io_space_raises(self):
+        with pytest.raises(ValueError, match="exceeds"):
+            IOPort(0xFFFF, 2)
+
+    def test_range_ending_at_io_space_top(self):
+        assert IOPort(0xFFFF, 1).end == 0x10000
+
+    @pytest.mark.parametrize(
+        "a, b, expected",
+        [
+            ((0x3F8, 8), (0x3F8, 8), True),  # identical
+            ((0x3F8, 8), (0x3FF, 1), True),  # last port shared
+            ((0x3F8, 8), (0x3F0, 9), True),  # first port shared
+            ((0x3F0, 0x20), (0x3F8, 8), True),  # contains
+            ((0x3F8, 8), (0x400, 8), False),  # adjacent above
+            ((0x3F8, 8), (0x3F0, 8), False),  # adjacent below
+        ],
+    )
+    def test_overlaps(self, a, b, expected):
+        x, y = IOPort(*a), IOPort(*b)
+        assert x.overlaps(y) is expected
+        assert y.overlaps(x) is expected

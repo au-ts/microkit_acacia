@@ -87,8 +87,10 @@ class System:
         self.arch = sys_arch
         self.paddr_top = paddr_top
 
+        # The following lists contain all the Acacia bits that correspond to
+        # XML elements rendered by `<system>`.
         # We store sets, not lists. No duplicates allowed!
-        self.pds: Set["ProtectionDomain"] = set()
+        self._top_level_pds: Set["ProtectionDomain"] = set()  # No child PDs!
         self.mrs: Set["MemoryRegion"] = set()
         self.channels: Set["Channel"] = set()
         self.io_spaces: Set["IOAddressSpace"] = set()
@@ -96,8 +98,25 @@ class System:
         self.state = SystemState.SPECIFICATION
         self.dtb = dtb
 
+    @property
+    def pds(self) -> Set["ProtectionDomain"]:
+        """
+        Every PD in the system, including child PDs.
+
+        The internal PD list only contains the PDs the System renders directly, while
+        children typically live inside their parent PDs. This property traverses the
+        tree of PDs and includes their children.
+        """
+        pds: Set[ProtectionDomain] = set()
+        to_check = list(self._top_level_pds)
+        while to_check:
+            pd = to_check.pop()
+            pds.add(pd)
+            to_check.extend(pd.children)
+        return pds
+
     def _add_pd(self, pd: "ProtectionDomain"):
-        self.pds.add(pd)
+        self._top_level_pds.add(pd)
 
     def _add_channel(self, channel: "Channel"):
         self.channels.add(channel)
@@ -287,7 +306,7 @@ class System:
         for ios in sorted(self.io_spaces, key=lambda i: i.name):
             ios.render(system)
 
-        for pd in sorted(self.pds, key=lambda p: p.name):
+        for pd in sorted(self._top_level_pds, key=lambda p: p.name):
             pd.render(system)
 
         # Arrange channels by the first PD's name.

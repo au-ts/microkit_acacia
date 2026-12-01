@@ -6,6 +6,9 @@ from typing import Optional
 
 from .util import require_non_negative, require_positive
 
+# IOPorts use a 16-bit port number
+IOPORT_SPACE_SIZE = 0x10000
+
 
 class IOPort:
     """
@@ -26,11 +29,23 @@ class IOPort:
     def __init__(self, addr: int, size: int, id: Optional[int] = None):
         require_non_negative(addr, "IOPort addr")
         require_positive(size, "IOPort size")
+        if addr + size > IOPORT_SPACE_SIZE:
+            raise ValueError(
+                f"IOPort range [{addr:#x}, {addr + size:#x}) exceeds the "
+                f"{IOPORT_SPACE_SIZE:#x}-port x86 I/O space!"
+            )
         if id is not None:
             require_non_negative(id, "IOPort id")
         self.addr = addr
         self.size = size
         self.id = id
+
+    @property
+    def end(self) -> int:
+        return self.addr + self.size
+
+    def overlaps(self, other: "IOPort") -> bool:
+        return self.addr < other.end and other.addr < self.end
 
     def render(self, parent: et.Element):
         # ID should be set by PD when calling pd.add_ioport()
