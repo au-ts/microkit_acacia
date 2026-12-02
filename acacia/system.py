@@ -143,12 +143,12 @@ class System:
 
         # Set stage to ASSEMBLY to disable manual specification of vaddrs in memory.py
         # and IDs in pd.py
-        self.stage = SystemState.ASSEMBLY
+        self.state = SystemState.ASSEMBLY
         self.resolve_subsystems()
 
         # allocate AFTER subsystems are built to make sure we don't miss anything.
         # Set allocation stage ... currently unused.
-        self.stage = SystemState.ALLOCATION
+        self.state = SystemState.ALLOCATION
         self.auto_allocate()
 
         # Mark state as FINAL ... we are done!

@@ -644,12 +644,8 @@ class TestProtectionDomainStateConstraints:
         ):
             pd.allocate_id(requested_id=5)
 
-        # Test auto allocation (None)
-        with pytest.raises(
-            AcaciaSystemError,
-            match="Manual allocation of IDs is not allowed after assembly begins!",
-        ):
-            pd.allocate_id()
+        # Allocation succeeds if no ID is specified
+        pd.allocate_id()
 
     def test_add_ioport_specific_id_fails_after_specification(self, sdf):
         pd = ProtectionDomain(sdf, "pd", "test.elf")
