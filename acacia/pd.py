@@ -355,7 +355,7 @@ class ProtectionDomain(Entity):
         NOTE: IOPort assignment occurs from a separate pool and thus doesn't
               involve this method.
         """
-        if not self.sdf.manual_alloc_allowed:
+        if requested_id is not None and not self.sdf.manual_alloc_allowed:
             raise AcaciaSystemError(
                 "Manual allocation of IDs is not allowed after assembly begins!"
             )
