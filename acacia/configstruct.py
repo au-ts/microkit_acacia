@@ -613,8 +613,10 @@ class ConfigStructResolver:
             if s.type_name is None:
                 raise ValueError("Cannot patch in a config struct without a type name!")
 
-            if s.pd.prog_image not in self.files:
-                self.files[s.pd.prog_image] = self.resolve_target_file(s.pd.prog_image)
+            if s.pd.original_elf not in self.files:
+                self.files[s.pd.original_elf] = self.resolve_target_file(
+                    s.pd.original_elf
+                )
         except Exception as e:
             raise RuntimeError(f"Failed to add config struct {s}!") from e
 
@@ -863,11 +865,10 @@ class ConfigStructResolver:
             for pd in {s.pd for s in self.config_structs if s.pd is not None}:
                 elf_copy = pd.unique_elf_copy_name()
                 # Silently overwrite an existing file... if it exists it's garbage anyway.
-                shutil.copyfile(pd.prog_image, os.path.join(self.build_dir, elf_copy))
+                shutil.copyfile(pd.original_elf, os.path.join(self.build_dir, elf_copy))
 
-                # We already parsed all ELFs in add_struct, so add reference
-                # to structs from original ELF to slot for copy.
-                self.files[elf_copy] = self.files[pd.prog_image]
+                # Prog image is only used for what goes into the XML... we use
+                # original_elf throughout the rest of this method.
                 pd.prog_image = elf_copy
 
         for config_struct in self.config_structs:
@@ -881,7 +882,7 @@ class ConfigStructResolver:
                 )
 
             match = find_ctype_by_name(
-                self.files[config_struct.pd.prog_image], config_struct.type_name
+                self.files[config_struct.pd.original_elf], config_struct.type_name
             )
             if not match:
                 raise ValueError(
@@ -891,7 +892,7 @@ class ConfigStructResolver:
 
             try:
                 blob = self._flatten_and_write(
-                    self.files[config_struct.pd.prog_image], config_struct, match
+                    self.files[config_struct.pd.original_elf], config_struct, match
                 )
             except Exception as e:
                 raise Exception(
