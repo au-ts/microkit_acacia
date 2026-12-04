@@ -294,7 +294,7 @@ class ProtectionDomain(Entity):
         if cpu is not None:
             require_non_negative(cpu, "PD cpu")
         self.prog_image = prog_image
-        self.original_elf = prog_image
+        self._original_elf = prog_image
         self.stack_size = stack_size
         self.cpu = cpu
         self.smc = smc
@@ -486,6 +486,10 @@ class ProtectionDomain(Entity):
         and thus will be unique for any one run of Acacia.
         """
         return f"{pathlib.Path(self.original_elf).stem}_{id(self)}.elf"
+
+    @property
+    def original_elf(self) -> str:
+        return self._original_elf
 
     def __repr__(self):
         if self.prog_image == self.original_elf:
