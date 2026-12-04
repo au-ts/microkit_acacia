@@ -26,4 +26,4 @@ ch = Channel(
     Channel.End(pd=client_b, can_notify=True, can_pp=False),
 )
 
-sdf.write_xml_file("children.system")
+sdf.write_xml_and_config("children.system")

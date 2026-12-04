@@ -28,13 +28,58 @@ All `ConfigStruct`s must have:
 
 If a `ConfigStruct` is at the top level, i.e. it is corresponding to a symbol to patch
 as opposed to being a `ConfigStruct` nested inside another `ConfigStruct`, it must define:
-* `target_file`: the name of the ELF file this will be patched into.
-* `section_name`: The name of the ELF section this belongs to.
+* `pd`: the `ProtectionDomain` the config corresponds to.
+* `section_name`: The name of the ELF section this belongs to. This is used to objcopy the data blob if patching is requested.
 
 In the event that a ConfigStruct is unused, or we want to zero-fill a struct inside of another
 `ConfigStruct`, you may set the `empty` field to True. This will cause Acacia to skip trying
 to populate it while suppressing the "missing field" error that would normally appear if you
 ignore fields of a struct.
+
+## Toolchain
+
+In order to read the ELF files to find structs and later perform ELF section patching, Acacia needs
+to use a system-provided `dwarfdump` and `objcopy` (by default, `llvm-dwarfdump` and `llvm-objcopy`).
+
+If you use a different executable, you can pass in the name of the respective tools when creating your
+`System`.
+
+```python
+system = System(aarch64, 0x100000, dtb, dwarfdump_name="your_dwarfdump", objcopy_name="your_objcopy")
+```
+
+## Generating and patching config structs
+
+Acacia generates config struct data when running `write_xml_and_config`.
+
+```python
+system.write_xml_and_config(build_dir / "microkit_system.system", build_dir=build_dir, patch=True)
+```
+
+Upon running this, the `System` will find all ConfigStructs from all subsystems, create data blobs
+for them, and perform a copy+patch if `patch=True`.
+
+Patching will create new copies of each ELF file named as `<build_dir>/<ELF name>_<id(pd)>.elf`.
+We create copies since multiple ProtectionDomains often share a single ELF file, so we must create
+two instances to have two separate configurations. The data blob is then injected into the new ELF
+with `objcopy` and the Acacia `ProtectionDomain` has its `prog_image` updated to point at the new
+ELF. I.e. in the final XML, the `ProtectionDomain` now points at the copy, not the original file.
+
+Without patching, no copying occurs and PDs keep pointing at the same ELF file, even if multiple
+distinctly configured PDs use it.
+
+Every run makes new copies, so old copies build up in `build_dir` until it is cleaned. Acacia will
+simply overwrite the old file if there is a name collision (`id(pd)` is the same between runs).
+
+### Config structs without Acacia patching
+
+With `patch_elfs=False`, only the data blobs are outputted, named as  `<ELF name>_<section_name>.data`.
+
+You can use these with an `objcopy` in your makefile as follows. This is not recommended, as Acacia
+patching is much more flexible and saves a large amount of boilerplate.
+```
+$(OBJCOPY) --update-section .device_resources=i2c_driver_device_resources.data i2c_driver.elf
+```
 
 ## Types
 

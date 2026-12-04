@@ -136,4 +136,4 @@ client = ProtectionDomain(sdf, "client", "client.elf", priority=1)
 i2c.add_client(client)
 timer.add_client(client)
 
-sdf.write_xml_file("dummysubsystems.system")
+sdf.write_xml_and_config("dummysubsystems.system")
