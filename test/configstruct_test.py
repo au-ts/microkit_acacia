@@ -159,6 +159,13 @@ class TestResolverPatchElfs:
         with pytest.raises(RuntimeError, match="Failed to patch"):
             self.resolve(build_dir, [struct])
 
+    def test_same_section_twice(self, build_dir, sdf):
+        pd = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=1)
+        with pytest.raises(RuntimeError, match="Multiple config structs"):
+            self.resolve(
+                build_dir, self.driver_structs(pd, "a") + self.driver_structs(pd, "b")
+            )
+
     def test_system_only_copies_pds_with_config(self, build_dir, sdf):
         driver = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=2)
         client = ProtectionDomain(sdf, "client", "client1.elf", priority=1)

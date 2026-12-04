@@ -861,6 +861,15 @@ class ConfigStructResolver:
         an earlier run), the PD's `prog_image` is pointed at the copy and the data files
         are objcopied into it.
         """
+        targets = set()
+        # For sanity, make sure no two structs would try patch the same section.
+        for s in self.config_structs:
+            if (s.pd, s.section_name) in targets:
+                raise RuntimeError(
+                    f"Multiple config structs target section '{s.section_name}' of {s.pd}!"
+                )
+            targets.add((s.pd, s.section_name))
+
         if patch_elfs:
             for pd in {s.pd for s in self.config_structs if s.pd is not None}:
                 elf_copy = pd.unique_elf_copy_name()
