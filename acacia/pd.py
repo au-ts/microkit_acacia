@@ -480,17 +480,13 @@ class ProtectionDomain(Entity):
     def add_cap_map(self, cap_map: "CapMap"):
         self.cspace.add_cap_map(cap_map)
 
-    @functools.cache
     def unique_elf_copy_name(self) -> str:
         """
         Return a new name to use when copying the underlying prog_image to a new
         ELF during config struct patching. This uses this ID of the PD object in Python
         and thus will be unique for any one run of Acacia.
         """
-        # We use functools cache to make it so that we only ever determine the
-        # name to return once... so if this method is called after prog_image is
-        # updated (by the value from this method) it won't be different.
-        return f"{pathlib.Path(self.prog_image).stem}_{id(self)}.elf"
+        return f"{pathlib.Path(self.original_elf).stem}_{id(self)}.elf"
 
     def __repr__(self):
         if self.prog_image == self.original_elf:
