@@ -48,7 +48,7 @@ def DeviceResourcesFactory(
     magic_str: str,
     maps: List["Map"],
     irq_ids: List[int],
-    target_file: str,
+    pd: ProtectionDomain,
     section_name="device_resources",
 ):
     region_structs = []
@@ -70,7 +70,7 @@ def DeviceResourcesFactory(
         fields,
         "device_resources_t",
         section_name=section_name,
-        target_file=target_file,
+        pd=pd,
     )
 
 
@@ -119,7 +119,7 @@ class DummyI2C(Subsystem):
 
     def generate_config_structs(self):
         devresource = DeviceResourcesFactory(
-            self.magic, [self.dev_mem], [self.irq_id], self.driver.prog_image
+            self.magic, [self.dev_mem], [self.irq_id], self.driver
         )
         return [devresource]
 
@@ -142,7 +142,7 @@ ch12 = Channel(
 for c in [client1, client2, client3]:
     i2c.add_client(c)
 
-sdf.assemble()
+sdf._assemble()
 
 # Config struct target files are resolved against the current directory, as they are when
 # Acacia runs from an sDDF build directory. Run from the prebuilt ELFs' directory so this
@@ -157,8 +157,12 @@ for s in structs:
 
 # Look up the driver's resource struct type in its DWARF
 print("DWARF type matching config of dummy i2c driver:")
-driver_ctype = find_ctype_by_name(r.files[structs[0].target_file], structs[0].type_name)
+driver_ctype = find_ctype_by_name(
+    r.files[structs[0].pd.prog_image], structs[0].type_name
+)
 print(driver_ctype)
 
 # try find i2c configs structs
-sdf.make_config_structs(pathlib.Path("."))
+sdf.write_xml_and_config(
+    pathlib.Path("dummy_configstruct.system"), pathlib.Path("."), patch_elfs=False
+)

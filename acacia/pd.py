@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import functools
+import pathlib
 import xml.etree.ElementTree as et
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Set, Union
@@ -293,6 +295,7 @@ class ProtectionDomain(Entity):
         if cpu is not None:
             require_non_negative(cpu, "PD cpu")
         self.prog_image = prog_image
+        self.original_elf = prog_image
         self.stack_size = stack_size
         self.cpu = cpu
         self.smc = smc
@@ -477,5 +480,21 @@ class ProtectionDomain(Entity):
     def add_cap_map(self, cap_map: "CapMap"):
         self.cspace.add_cap_map(cap_map)
 
+    @functools.cache
+    def unique_elf_copy_name(self) -> str:
+        """
+        Return a new name to use when copying the underlying prog_image to a new
+        ELF during config struct patching. This uses this ID of the PD object in Python
+        and thus will be unique for any one run of Acacia.
+        """
+        # We use functools cache to make it so that we only ever determine the
+        # name to return once... so if this method is called after prog_image is
+        # updated (by the value from this method) it won't be different.
+        return f"{pathlib.Path(self.prog_image).stem}_{id(self)}.elf"
+
     def __repr__(self):
-        return f"<ProtectionDomain {self.name} prio={self.priority} w/ image {self.prog_image}>"
+        if self.prog_image == self.original_elf:
+            img_str = f"{self.prog_image}"
+        else:
+            img_str = f"{self.original_elf} ({self.prog_image})"
+        return f"<ProtectionDomain {self.name} prio={self.priority} w/ image {img_str}>"

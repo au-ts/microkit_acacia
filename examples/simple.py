@@ -69,4 +69,4 @@ i2c_irq = ConventionalIRQ(16, IRQ.Trigger.LEVEL, id=1)
 clk_driver.add_irq(clk_irq)
 i2c_driver.add_irq(i2c_irq)
 
-sdf.write_xml_file("simple.system")
+sdf.write_xml_and_config("simple.system")
