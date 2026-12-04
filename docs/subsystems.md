@@ -198,8 +198,8 @@ meta.py
 ```python
 sdf = System(aarch64, paddr_top=0x90000000, DeviceTreeBlob(""./board.dts"))
 MySubsystem(sdf, 42)
-sdf.make_config_struct("./build")           # Outputs config struct blobs to `./build`
-sdf.write_xml_file("secret_server.system")  # Write Microkit XML file
+# Outputs config struct blobs to `./build` and write Microkit XML file
+sdf.write_xml_and_config("secret_server.system", "./build")
 ```
 
 In this case, we are setting `secretServerConfig_t.secret_number` to `uint32_t` 42. Running `secret_server.system` through Microkit and then executing the binary we see:

@@ -69,8 +69,10 @@ or config structs).
 ### Terminal actions
 
 Terminal actions refer to calls to Acacia's Python interface (in metaprograms or other tooling) which cause Acacia to assemble the system.
- calling EITHER `create_config_structs` or `generate_xml` has the same effect, and calling both
-      will never cause a repeated build of the system. You can use both, or just one.
+
+There are two terminal actions in the public API:
+1. Calling `System.write_xml_and_config()`, which also leaves the system in the FINAL state since it outputs all Acacia products.
+2. Calling `System.render()`, which leaves the system in the ASSEMBLY state since it doesn't write the XML file or config structs yet.
 
 
 ## Using Acacia
