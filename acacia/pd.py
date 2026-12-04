@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import functools
 import pathlib
 import xml.etree.ElementTree as et
 from dataclasses import dataclass
@@ -13,8 +12,8 @@ from .cspace import CapMap, MicrokitCSpace
 from .irq import IRQ
 from .memory import Map, MemoryRegion, ranges_overlap
 from .system import AcaciaSystemError, System
-from .x86 import IOPort
 from .util import require_non_negative, require_positive
+from .x86 import IOPort
 
 MAX_IDS = 62  # matches microkit. limit for child pds, ioports, irqs and channel IDs
 

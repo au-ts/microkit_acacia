@@ -273,7 +273,7 @@ class System:
         """
         Render the XML hierarchically for all Microkit elements in the system. All
         elements render themselves and their child elements. This is called automatically
-        by `write_xml_file` and **shouldn't be called manually** unless you need the `ElementTree`
+        by `write_xml_and_config` and **shouldn't be called manually** unless you need the `ElementTree`
         for some unusual usage.
 
         You can safely call this method after calling write_xml_and_config to get the final
