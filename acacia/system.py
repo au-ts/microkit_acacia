@@ -9,7 +9,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, List, Optional, Set
 
 from .arch import Arch, ArchID
-from .configstruct import ConfigStructResolver
+from .configstruct import ConfigStruct, ConfigStructResolver
 from .dtb import DeviceTreeBlob
 from .subsystem import Subsystem, SubsystemBuildError
 from .util import require_positive
@@ -106,6 +106,7 @@ class System:
         self.channels: Set["Channel"] = set()
         self.io_spaces: Set["IOAddressSpace"] = set()
         self.subsystems: List[Subsystem] = []
+        self.freestanding_structs: Set[ConfigStruct] = set()
         self.state = SystemState.SPECIFICATION
         self.dtb = dtb
         self.dwarfdump_name = dwarfdump_name
@@ -130,6 +131,23 @@ class System:
             pds.add(pd)
             to_check.extend(pd.children)
         return pds
+
+    def add_freestanding_config_struct(self, c: ConfigStruct):
+        """
+        Add a ConfigStruct to the system outside of a subsystem. You should only use
+        this in the event that you need to add a ConfigStruct in your metaprogram.
+
+        Acacia will throw an exception if a ConfigStruct that belongs to a subsystem also
+        was added here.
+
+        ConfigStructs here must be top-level; i.e. it must point to a PD and not be nested
+        in another ConfigStruct.
+        """
+        if self.state == SystemState.FINAL:
+            raise AcaciaSystemError("Cannot add config structs to a finalised system!")
+        if c.pd is None:
+            raise ValueError("Freestanding config structs must have a target PD!")
+        self.freestanding_structs.add(c)
 
     def _add_pd(self, pd: "ProtectionDomain"):
         self._top_level_pds.add(pd)
@@ -332,8 +350,18 @@ class System:
             dwarfdump_name=self.dwarfdump_name,
             objcopy_name=self.objcopy_name,
         )
+        ss_structs = []
         for s in self.subsystems:
-            resolver.add_structs(s.generate_config_structs())
+            ss_structs.extend(s.generate_config_structs())
+
+        # Freestanding structs should never also be in subsystems
+        for f in self.freestanding_structs:
+            if f in ss_structs:
+                raise AcaciaSystemError(
+                    f"{f} was simultaneously declared as freestanding "
+                    "and in a subsystem!"
+                )
+        resolver.add_structs(ss_structs + list(self.freestanding_structs))
 
         # Resolve and create all will change the names of all prog images if patch_elfs=True
         if patch_elfs:
