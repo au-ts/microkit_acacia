@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from acacia.arch import aarch64
+from acacia.configstruct import ConfigStruct
 from acacia.memory import MemoryRegion
+from acacia.pd import ProtectionDomain
 from acacia.subsystem import Subsystem
 from acacia.system import AcaciaSystemError, System, SystemState
 
@@ -614,6 +616,37 @@ class TestMakeConfigStructs:
 
         with pytest.raises(AcaciaSystemError, match="Cannot patch ELFs"):
             sys_._make_config_structs(tmp_path)
+
+    def test_freestanding_needs_pd(self, sys_):
+        with pytest.raises(ValueError, match="target PD"):
+            sys_.add_freestanding_config_struct(ConfigStruct({}, "t", "s", empty=True))
+
+    def test_freestanding_passed_to_resolver(self, sys_, resolver, tmp_path):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        ss_struct = ConfigStruct({}, "t", "a", pd=pd, empty=True)
+        free_struct = ConfigStruct({}, "t", "b", pd=pd, empty=True)
+        ss = make_subsystem(built=True)
+        ss.generate_config_structs.return_value = [ss_struct]
+        sys_._add_subsystem(ss)
+        sys_.add_freestanding_config_struct(free_struct)
+
+        sys_._make_config_structs(tmp_path)
+
+        resolver.return_value.add_structs.assert_called_once_with(
+            [ss_struct, free_struct]
+        )
+
+    def test_freestanding_also_in_subsystem_fails(self, sys_, resolver, tmp_path):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        struct = ConfigStruct({}, "t", "a", pd=pd, empty=True)
+        ss = make_subsystem(built=True)
+        ss.generate_config_structs.return_value = [struct]
+        sys_._add_subsystem(ss)
+        sys_.add_freestanding_config_struct(struct)
+
+        with pytest.raises(AcaciaSystemError, match="simultaneously"):
+            sys_._make_config_structs(tmp_path)
+        resolver.return_value.add_structs.assert_not_called()
 
 
 class TestSystemStateProperties:
