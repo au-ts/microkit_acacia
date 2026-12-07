@@ -309,8 +309,17 @@ class System:
         for pd in sorted(self._top_level_pds, key=lambda p: p.name):
             pd.render(system)
 
-        # Arrange channels by the first PD's name.
-        for ch in sorted(self.channels, key=lambda c: c.end_a.pd.name):
+        # Arrange channels by PD names and IDs of both ends.
+        # This ensures that channels that share a single PD are rendered deterministically.
+        for ch in sorted(
+            self.channels,
+            key=lambda c: (
+                c.end_a.pd.name,
+                c.end_a.ch_id,
+                c.end_b.pd.name,
+                c.end_b.ch_id,
+            ),
+        ):
             ch.render(system)
 
         return system
