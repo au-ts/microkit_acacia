@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import pathlib
 import xml.etree.ElementTree as et
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Set, Union
@@ -478,14 +477,6 @@ class ProtectionDomain(Entity):
 
     def add_cap_map(self, cap_map: "CapMap"):
         self.cspace.add_cap_map(cap_map)
-
-    def unique_elf_copy_name(self) -> str:
-        """
-        Return a new name to use when copying the underlying prog_image to a new
-        ELF during config struct patching. This uses this ID of the PD object in Python
-        and thus will be unique for any one run of Acacia.
-        """
-        return f"{pathlib.Path(self.original_elf).stem}_{id(self)}.elf"
 
     @property
     def original_elf(self) -> str:

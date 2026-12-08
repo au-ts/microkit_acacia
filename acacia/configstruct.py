@@ -609,9 +609,9 @@ class ConfigStructResolver:
             if s.section_name is None:
                 raise ValueError("Cannot emit a config struct without a section name!")
             if s.pd is None:
-                raise ValueError("Cannot patch in a config struct without a PD!")
+                raise ValueError("Cannot add config struct without a PD associated!")
             if s.type_name is None:
-                raise ValueError("Cannot patch in a config struct without a type name!")
+                raise ValueError("Cannot add a config struct without a type name!")
 
             if s.pd.original_elf not in self.files:
                 self.files[s.pd.original_elf] = self.resolve_target_file(
@@ -857,27 +857,53 @@ class ConfigStructResolver:
         will be placed in `self.build_dir`.
 
         If `patch_elfs` is set, the ELF of each PD with config structs is copied into
-        `self.build_dir` as `<ELF name>_<id(pd)>.elf` (overwriting any stale copy from
-        an earlier run), the PD's `prog_image` is pointed at the copy and the data files
-        are objcopied into it.
+        `self.build_dir` as `<ELF name>_<n>.elf` (overwriting any stale copy from
+        earlier runs), the PD's `prog_image` is pointed at the copy and the data files
+        are objcopied into it. `n` is the PD's position when all patched PDs are sorted
+        by name, starting at 1.
         """
         targets = set()
-        # For sanity, make sure no two structs would try patch the same section.
+        # For sanity, make sure each struct has a unique section to patch into.
         for s in self.config_structs:
             if (s.pd, s.section_name) in targets:
+                conf = [
+                    c
+                    for c in self.config_structs
+                    if c.pd == s.pd and c.section_name == s.section_name
+                ]
                 raise RuntimeError(
-                    f"Multiple config structs target section '{s.section_name}' of {s.pd}!"
+                    f"Section '{s.section_name}' of {s.pd} has conflicting structs -> {conf}"
                 )
             targets.add((s.pd, s.section_name))
 
         if patch_elfs:
-            for pd in {s.pd for s in self.config_structs if s.pd is not None}:
-                elf_copy = pd.unique_elf_copy_name()
-                # Silently overwrite an existing file... if it exists it's garbage anyway.
+            pds = sorted(
+                {s.pd for s in self.config_structs if s.pd is not None},
+                key=lambda p: p.name,
+            )
+            # Create PD names ... "<original_elf>_<n>.elf" where n is a number identifying each
+            # copy of the original ELF, numbered alphabetically.
+            copies = {
+                pd: f"{pathlib.Path(pd.original_elf).stem}_{n}.elf"
+                for n, pd in enumerate(pds, start=1)
+            }
+            # Sanity: check none of our copied names collide with an original_elf
+            originals = {
+                os.path.realpath(p.original_elf) for pd in pds for p in pd.sdf.pds
+            }
+            for pd, elf_copy in copies.items():
+                copy_path = os.path.join(self.build_dir, elf_copy)
+                if os.path.realpath(copy_path) in originals:
+                    # If you hit this, consider renaming an ELF file!
+                    raise RuntimeError(
+                        f"Copy of {pd.original_elf} for {pd} would overwrite original ELF {copy_path}!"
+                    )
+
+            for pd, elf_copy in copies.items():
+                # Silently overwrite an existing file. It's from a previous run and likely invalid.
                 shutil.copyfile(pd.original_elf, os.path.join(self.build_dir, elf_copy))
 
-                # Prog image is only used for what goes into the XML... we use
-                # original_elf throughout the rest of this method.
+                # Replace prog_image with copy, so XML given to Microkit points at it
                 pd.prog_image = elf_copy
 
         for config_struct in self.config_structs:

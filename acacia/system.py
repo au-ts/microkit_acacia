@@ -62,7 +62,7 @@ class System:
     all Acacia subsystems.
 
     `System` exposes the two public terminal actions in Acacia:
-    * `write_xml_and_config` -> For all subsystems, create data blobs for their `ConfigStruct`s
+    * `write_xml_and_config` -> For all `ConfigStructs`, create data blobs for their `ConfigStruct`s
                                 and generate a Microkit XML file. If specified, also copy ELFs
                                 and patch them with objcopy.
     * `render()` -> Return the current XML of the system. This will trigger assembly, but doesn't
@@ -334,8 +334,8 @@ class System:
 
         This should not be used directly, use `write_xml_and_config` instead.
         """
-        # NOTE: this method exists to make help us test more granularly... I'm not
-        # intending this to make write_xml_and_config a facade.
+        # NOTE: this method exists to help us test more granularly... I'm not
+        # intending to make write_xml_and_config a facade.
         if patch_elfs and self.prog_images_final:
             raise AcaciaSystemError(
                 "Cannot patch ELFs if prog images are already finalised in XML!"
@@ -386,7 +386,7 @@ class System:
 
         Copying ELFS necessitates updating the `.prog_image` of every PD patched, since
         the original prog_image no longer points to the ELF we updated.
-        We name copies as `<ELF name>_<id(pd)>.elf`.
+        We name copies as `pd.unique_elf_copy_name()`.
         PDs without config structs keep their original `prog_image`.
 
         This is a TERMINAL ACTION - it will cause this System to assemble itself and

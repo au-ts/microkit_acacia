@@ -59,7 +59,7 @@ system.write_xml_and_config(build_dir / "microkit_system.system", build_dir=buil
 Upon running this, the `System` will find all ConfigStructs from all subsystems, create data blobs
 for them, and perform a copy+patch if `patch=True`.
 
-Patching will create new copies of each ELF file named as `<build_dir>/<ELF name>_<id(pd)>.elf`.
+Patching will create new copies of each ELF file renamed as `<build_dir>/<original ELF name>_<pd.name>.elf`.
 We create copies since multiple ProtectionDomains often share a single ELF file, so we must create
 two instances to have two separate configurations. The data blob is then injected into the new ELF
 with `objcopy` and the Acacia `ProtectionDomain` has its `prog_image` updated to point at the new

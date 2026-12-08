@@ -117,15 +117,6 @@ class TestProtectionDomain:
         pd.add_map(m)
         assert len(pd.maps) == 1
 
-    def test_unique_elf_copy_name(self, sdf):
-        # for objcopy patching
-        a = ProtectionDomain(sdf, "a", "shared.elf")
-        b = ProtectionDomain(sdf, "b", "shared.elf")
-        assert a.unique_elf_copy_name() == f"shared_{id(a)}.elf"
-        assert a.unique_elf_copy_name() != b.unique_elf_copy_name()
-        a.prog_image = a.unique_elf_copy_name()
-        assert a.unique_elf_copy_name() == f"shared_{id(a)}.elf"
-
 
 class TestProtectionDomainIdAllocation:
     def test_allocate_id_auto(self, sdf):

@@ -117,10 +117,13 @@ class TestResolverPatchElfs:
 
         self.resolve(build_dir, self.driver_structs(pd))
 
-        assert len(list(build_dir.glob("i2c_driver*.elf"))) == 2
+        assert pd.prog_image != "i2c_driver.elf"
+        assert (
+            len(list(build_dir.glob("*.elf"))) == len(list(ELF_DIR.glob("*.elf"))) + 1
+        )
         assert (build_dir / "i2c_driver.elf").read_bytes() == original
         for section in ["i2c_driver_config", "device_resources"]:
-            blob = build_dir / f"i2c_driver_{id(pd)}_{section}.data"
+            blob = build_dir / f"{pd.prog_image.removesuffix('.elf')}_{section}.data"
             assert self.dump_section(build_dir, pd.prog_image, section) == (
                 blob.read_bytes()
             )
@@ -139,6 +142,34 @@ class TestResolverPatchElfs:
         patched_b = (build_dir / pd_b.prog_image).read_bytes()
         assert len({original, patched_a, patched_b}) == 3
 
+    def test_copy_names_stable_between_runs(self, build_dir):
+        # A rebuild should overwrite its own copies, not depend on creation order
+        images = []
+        for names in [["a", "b", "c"], ["c", "a", "b"]]:
+            sdf = System(aarch64, paddr_top=0x1_0000_0000)
+            pds = [
+                ProtectionDomain(sdf, n, "i2c_driver.elf", priority=1) for n in names
+            ]
+            self.resolve(build_dir, [s for pd in pds for s in self.driver_structs(pd)])
+            images.append({pd.name: pd.prog_image for pd in pds})
+
+        assert images[0] == images[1]
+        assert len(set(images[0].values())) == 3
+
+    def test_copy_never_overwrites_original(self, build_dir, sdf):
+        driver = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=1)
+        self.resolve(build_dir, self.driver_structs(driver))
+        # Give another PD (without config) the copy's name as its own ELF
+        taken = driver.prog_image
+        contents = (build_dir / taken).read_bytes()
+
+        sdf = System(aarch64, paddr_top=0x1_0000_0000)
+        driver = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=1)
+        ProtectionDomain(sdf, "other", taken, priority=1)
+        with pytest.raises(RuntimeError, match="would overwrite original ELF"):
+            self.resolve(build_dir, self.driver_structs(driver))
+        assert (build_dir / taken).read_bytes() == contents
+
     def test_no_patch_doesnt_patch(self, build_dir, sdf):
         original = (build_dir / "i2c_driver.elf").read_bytes()
         pd = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=1)
@@ -146,7 +177,7 @@ class TestResolverPatchElfs:
         self.resolve(build_dir, self.driver_structs(pd), patch_elfs=False)
 
         assert pd.prog_image == "i2c_driver.elf"
-        # no id(pd) expected without patch
+        # Without patching, blobs are named after the original ELF
         assert (build_dir / "i2c_driver_i2c_driver_config.data").exists()
         assert (build_dir / "i2c_driver_device_resources.data").exists()
         assert len(list(build_dir.glob("i2c_driver*.elf"))) == 1
@@ -161,7 +192,7 @@ class TestResolverPatchElfs:
 
     def test_same_section_twice(self, build_dir, sdf):
         pd = ProtectionDomain(sdf, "driver", "i2c_driver.elf", priority=1)
-        with pytest.raises(RuntimeError, match="Multiple config structs"):
+        with pytest.raises(RuntimeError, match="conflicting structs"):
             self.resolve(
                 build_dir, self.driver_structs(pd, "a") + self.driver_structs(pd, "b")
             )
@@ -179,7 +210,8 @@ class TestResolverPatchElfs:
         sdf._make_config_structs(build_dir)
         xml = sdf.render()
 
-        assert driver.prog_image == f"i2c_driver_{id(driver)}.elf"
+        assert driver.prog_image != "i2c_driver.elf"
+        assert (build_dir / driver.prog_image).exists()
         assert client.prog_image == "client1.elf"
         images = {
             pd.get("name"): pd.find("program_image").get("path")
