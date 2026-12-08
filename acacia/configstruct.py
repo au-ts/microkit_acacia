@@ -7,15 +7,16 @@ import os
 import pathlib
 import re
 import subprocess
-from collections.abc import Iterable, Sized
-from typing import Any, Dict, List, Optional, Tuple, Union
-
+from typing import Any, Dict, List, Optional
 
 NON_LAYOUT_TAGS = frozenset({"subprogram"})
 """
 Child tag entries that don't describe the data layout of their parent type but describe
 other aspects of the struct (e.g., struct methods).
+
+subprogram: prevent Rust struct impls from appearing as though they were struct members.
 """
+
 
 def _extract_dwarf_int(value: str) -> int:
     """
@@ -180,7 +181,7 @@ class CType:
     @property
     def layout_children(self) -> list[int]:
         """
-        The IDs of child CTypes that describe the data layout of the struct.
+        The IDs of child CTypes that describe the data layout of a CType describing a struct.
         """
         return [
             child
@@ -804,7 +805,8 @@ class ConfigStructResolver:
                     )
 
                 member_types = list(
-                    type_match.ctypes[child_id] for child_id in type_match.layout_children
+                    type_match.ctypes[child_id]
+                    for child_id in type_match.layout_children
                 )
                 member_names = set(m.name for m in member_types)
 
