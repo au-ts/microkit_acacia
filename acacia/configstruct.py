@@ -7,8 +7,15 @@ import os
 import pathlib
 import re
 import subprocess
-from collections.abc import Iterable, Sized
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
+
+NON_LAYOUT_TAGS = frozenset({"subprogram"})
+"""
+Child tag entries that don't describe the data layout of their parent type but describe
+other aspects of the struct (e.g., struct methods).
+
+subprogram: prevent Rust struct impls from appearing as though they were struct members.
+"""
 
 
 def _extract_dwarf_int(value: str) -> int:
@@ -171,6 +178,17 @@ class CType:
             == "true"
         )
 
+    @property
+    def layout_children(self) -> list[int]:
+        """
+        The IDs of child CTypes that describe the data layout of a CType describing a struct.
+        """
+        return [
+            child
+            for child in self.children
+            if self.ctypes[child].tag_type not in NON_LAYOUT_TAGS
+        ]
+
     def calc_byte_size(self) -> int:
         """
         Calculates the byte size of a CType. If byte size is defined, it is
@@ -233,8 +251,8 @@ class CType:
         ):
             return False
 
-        return list(self.ctypes[child] for child in self.children) == list(
-            other.ctypes[child] for child in other.children
+        return list(self.ctypes[child] for child in self.layout_children) == list(
+            other.ctypes[child] for child in other.layout_children
         )
 
     def __repr__(self):
@@ -787,7 +805,8 @@ class ConfigStructResolver:
                     )
 
                 member_types = list(
-                    type_match.ctypes[child_id] for child_id in type_match.children
+                    type_match.ctypes[child_id]
+                    for child_id in type_match.layout_children
                 )
                 member_names = set(m.name for m in member_types)
 
