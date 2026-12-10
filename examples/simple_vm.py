@@ -31,4 +31,4 @@ guest.add_map(Map(vm_ram, 0x40000000, "rw"))
 # Attach VM to VMM (one VM per PD max)
 vmm.add_vm(guest)
 
-sdf.write_xml_file("simple_vm.system")
+sdf.write_xml_and_config("simple_vm.system")

@@ -6,9 +6,13 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 from collections.abc import Iterable, Sized
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
+
+if TYPE_CHECKING:
+    from acacia.pd import ProtectionDomain
 
 
 def _extract_dwarf_int(value: str) -> int:
@@ -497,9 +501,8 @@ class ConfigStruct:
 
     If this `ConfigStruct` is at the top level, i.e. it is corresponding to a symbol to patch
     as opposed to being a `ConfigStruct` nested inside another `ConfigStruct`, it must define:
-    * `target_file`: the name of the ELF file this will be patched into.
+    * `pd`: the `ProtectionDomain` whose program image this will be patched into.
     * `section_name`: The name of the ELF section this belongs to.
-       NOTE: this currently is unused! https://github.com/au-ts/microkit_acacia/issues/48
 
     In the event that a ConfigStruct is unused, or we want to zero-fill a struct inside of another
     `ConfigStruct`, you may set the `empty` field to True. This will cause Acacia to skip trying
@@ -512,7 +515,7 @@ class ConfigStruct:
         fields: Dict[str, Any],
         type_name: Optional[str] = None,
         section_name: Optional[str] = None,
-        target_file: Optional[pathlib.Path] = None,
+        pd: Optional["ProtectionDomain"] = None,
         empty: bool = False,
     ):
         """
@@ -523,7 +526,7 @@ class ConfigStruct:
             * A list of values
         :param type_name: type of struct in C
         :param section_name: name of section to patch config struct into
-        :param target_file: ELF file this will be patched into
+        :param pd: protection domain whose ELF this will be patched into
         """
         self.empty = empty
         if self.empty and len(fields):
@@ -544,7 +547,7 @@ class ConfigStruct:
         self.fields = fields
         self.type_name = type_name
         self.section_name = section_name
-        self.target_file = target_file
+        self.pd = pd
 
     def __repr__(self):
         return f"<ConfigStruct {self.type_name} {self.fields}>"
@@ -561,6 +564,10 @@ class ConfigStructResolver:
     the ELF file. Each serialised struct is then written to a file in the build
     directory.
 
+
+    If patching is requested, each PD with config structs has its ELF copied into
+    the build directory, and the serialised structs are objcopied into that copy.
+
     This is an internal class for Acacia and is not used by end users.
     """
 
@@ -569,19 +576,22 @@ class ConfigStructResolver:
         build_dir: pathlib.Path,
         endian="little",
         dwarfdump_name: str = "llvm-dwarfdump",
+        objcopy_name: str = "llvm-objcopy",
     ):
         """
         :param build_dir: name of the build directory, used for emitting serialised
             structs
         :param endian: endianness of encoding
         :param dwarfdump_name: name of dwarf dump command
+        :param objcopy_name: name of objcopy command, used when patching ELFs
         """
         if endian != "little":
             raise NotImplementedError("Big endian is not currently supported!")
 
         self.build_dir = build_dir
         self.dwarfdump_name = dwarfdump_name
-        self.files: Dict[pathlib.Path, Dict[int, CType]] = dict()
+        self.objcopy_name = objcopy_name
+        self.files: Dict[str, Dict[int, CType]] = dict()
         self.config_structs: List[ConfigStruct] = []
 
         try:
@@ -598,15 +608,15 @@ class ConfigStructResolver:
         try:
             if s.section_name is None:
                 raise ValueError("Cannot emit a config struct without a section name!")
-            if s.target_file is None:
-                raise ValueError(
-                    "Cannot patch in a config struct without a target file!"
-                )
+            if s.pd is None:
+                raise ValueError("Cannot add config struct without a PD associated!")
             if s.type_name is None:
-                raise ValueError("Cannot patch in a config struct without a type name!")
+                raise ValueError("Cannot add a config struct without a type name!")
 
-            if s.target_file not in self.files:
-                self.files[s.target_file] = self.resolve_target_file(s.target_file)
+            if s.pd.original_elf not in self.files:
+                self.files[s.pd.original_elf] = self.resolve_target_file(
+                    s.pd.original_elf
+                )
         except Exception as e:
             raise RuntimeError(f"Failed to add config struct {s}!") from e
 
@@ -619,7 +629,7 @@ class ConfigStructResolver:
         for s in lst:
             self.add_struct(s)
 
-    def resolve_target_file(self, target_file: pathlib.Path) -> Dict[int, CType]:
+    def resolve_target_file(self, target_file: str) -> Dict[int, CType]:
         """
         Dwarf dump a target file, parse the output and collect all CTypes into a dictionary.
         """
@@ -841,15 +851,65 @@ class ConfigStructResolver:
             case _:
                 raise ValueError(f"Trying to flatten unexpected CType '{type_match}'")
 
-    def resolve_and_create_all(self, dump: bool = False):
+    def resolve_and_create_all(self, dump: bool = False, patch_elfs: bool = False):
         """
         Try generate data files for all currently known config structs. Output
         will be placed in `self.build_dir`.
+
+        If `patch_elfs` is set, the ELF of each PD with config structs is copied into
+        `self.build_dir` as `<ELF name>_<n>.elf` (overwriting any stale copy from
+        earlier runs), the PD's `prog_image` is pointed at the copy and the data files
+        are objcopied into it. `n` is the PD's position when all patched PDs are sorted
+        by name, starting at 1.
         """
-        for config_struct in self.config_structs:
-            if config_struct.target_file is None:
+        targets = set()
+        # For sanity, make sure each struct has a unique section to patch into.
+        for s in self.config_structs:
+            if (s.pd, s.section_name) in targets:
+                conf = [
+                    c
+                    for c in self.config_structs
+                    if c.pd == s.pd and c.section_name == s.section_name
+                ]
                 raise RuntimeError(
-                    f"Top level config struct {config_struct} has no target file!"
+                    f"Section '{s.section_name}' of {s.pd} has conflicting structs -> {conf}"
+                )
+            targets.add((s.pd, s.section_name))
+
+        if patch_elfs:
+            pds = sorted(
+                {s.pd for s in self.config_structs if s.pd is not None},
+                key=lambda p: p.name,
+            )
+            # Create PD names ... "<original_elf>_<n>.elf" where n is a number identifying each
+            # copy of the original ELF, numbered alphabetically.
+            copies = {
+                pd: f"{pathlib.Path(pd.original_elf).stem}_{n}.elf"
+                for n, pd in enumerate(pds, start=1)
+            }
+            # Sanity: check none of our copied names collide with an original_elf
+            originals = {
+                os.path.realpath(p.original_elf) for pd in pds for p in pd.sdf.pds
+            }
+            for pd, elf_copy in copies.items():
+                copy_path = os.path.join(self.build_dir, elf_copy)
+                if os.path.realpath(copy_path) in originals:
+                    # If you hit this, consider renaming an ELF file!
+                    raise RuntimeError(
+                        f"Copy of {pd.original_elf} for {pd} would overwrite original ELF {copy_path}!"
+                    )
+
+            for pd, elf_copy in copies.items():
+                # Silently overwrite an existing file. It's from a previous run and likely invalid.
+                shutil.copyfile(pd.original_elf, os.path.join(self.build_dir, elf_copy))
+
+                # Replace prog_image with copy, so XML given to Microkit points at it
+                pd.prog_image = elf_copy
+
+        for config_struct in self.config_structs:
+            if config_struct.pd is None:
+                raise RuntimeError(
+                    f"Top level config struct {config_struct} has no PD!"
                 )
             if config_struct.type_name is None:
                 raise RuntimeError(
@@ -857,7 +917,7 @@ class ConfigStructResolver:
                 )
 
             match = find_ctype_by_name(
-                self.files[config_struct.target_file], config_struct.type_name
+                self.files[config_struct.pd.original_elf], config_struct.type_name
             )
             if not match:
                 raise ValueError(
@@ -867,14 +927,14 @@ class ConfigStructResolver:
 
             try:
                 blob = self._flatten_and_write(
-                    self.files[config_struct.target_file], config_struct, match
+                    self.files[config_struct.pd.original_elf], config_struct, match
                 )
             except Exception as e:
                 raise Exception(
                     f"Exception occurred while flattening config struct '{config_struct}' into structure CType '{match}'`"
                 ) from e
 
-            blob_name = f"{str(config_struct.target_file).removesuffix('.elf')}_{config_struct.section_name}.data"
+            blob_name = f"{config_struct.pd.prog_image.removesuffix('.elf')}_{config_struct.section_name}.data"
             blob_path = os.path.join(self.build_dir, blob_name)
             with open(blob_path, "wb") as f:
                 f.write(blob)
@@ -886,7 +946,8 @@ class ConfigStructResolver:
                         {
                             "type_name": config_struct.type_name,
                             "section_name": config_struct.section_name,
-                            "target_file": str(config_struct.target_file),
+                            "pd": config_struct.pd.name,
+                            "prog_image": config_struct.pd.prog_image,
                             "empty": config_struct.empty,
                             "fields": {
                                 name: _value_to_jsonable(value)
@@ -897,6 +958,30 @@ class ConfigStructResolver:
                         indent=2,
                     )
                     f.write("\n")
+
+            if patch_elfs:
+                # Do objcopies!
+                elf_path = os.path.join(self.build_dir, config_struct.pd.prog_image)
+                try:
+                    subprocess.run(
+                        [
+                            self.objcopy_name,
+                            "--update-section",
+                            f".{config_struct.section_name}={blob_path}",
+                            elf_path,
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+                except FileNotFoundError as e:
+                    raise RuntimeError(
+                        f"No objcopy! Is {self.objcopy_name} on path?"
+                    ) from e
+                except subprocess.CalledProcessError as e:
+                    raise RuntimeError(
+                        f"Failed to patch {blob_path} into {elf_path}!\n{e.stderr}"
+                    ) from e
 
 
 def _value_to_jsonable(value: Any) -> Any:

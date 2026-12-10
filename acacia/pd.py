@@ -11,8 +11,8 @@ from .cspace import CapMap, MicrokitCSpace
 from .irq import IRQ
 from .memory import Map, MemoryRegion, ranges_overlap
 from .system import AcaciaSystemError, System
-from .x86 import IOPort
 from .util import require_non_negative, require_positive
+from .x86 import IOPort
 
 MAX_IDS = 62  # matches microkit. limit for child pds, ioports, irqs and channel IDs
 
@@ -293,6 +293,7 @@ class ProtectionDomain(Entity):
         if cpu is not None:
             require_non_negative(cpu, "PD cpu")
         self.prog_image = prog_image
+        self._original_elf = prog_image
         self.stack_size = stack_size
         self.cpu = cpu
         self.smc = smc
@@ -477,5 +478,13 @@ class ProtectionDomain(Entity):
     def add_cap_map(self, cap_map: "CapMap"):
         self.cspace.add_cap_map(cap_map)
 
+    @property
+    def original_elf(self) -> str:
+        return self._original_elf
+
     def __repr__(self):
-        return f"<ProtectionDomain {self.name} prio={self.priority} w/ image {self.prog_image}>"
+        if self.prog_image == self.original_elf:
+            img_str = f"{self.prog_image}"
+        else:
+            img_str = f"{self.original_elf} ({self.prog_image})"
+        return f"<ProtectionDomain {self.name} prio={self.priority} w/ image {img_str}>"

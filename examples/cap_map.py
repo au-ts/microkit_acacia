@@ -15,4 +15,4 @@ client = ProtectionDomain(sdf, "client", "client.elf", priority=199)
 
 server.add_cap_map(TCBCapMap(1, client))
 
-sdf.write_xml_file("cap_map.system")
+sdf.write_xml_and_config("cap_map.system")

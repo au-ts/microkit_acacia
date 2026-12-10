@@ -90,4 +90,4 @@ net_driver.add_irq(net_msi_irq)
 serial_ioport = IOPort(addr=0x3F8, size=0x8)  # COM1: 0x3F8-0x3FF
 serial_driver.add_ioport(serial_ioport)
 
-sdf.write_xml_file("simple_x86.system")
+sdf.write_xml_and_config("simple_x86.system")

@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from acacia.arch import aarch64
+from acacia.configstruct import ConfigStruct
 from acacia.memory import MemoryRegion
+from acacia.pd import ProtectionDomain
 from acacia.subsystem import Subsystem
 from acacia.system import AcaciaSystemError, System, SystemState
 
@@ -166,16 +168,16 @@ class TestAssemble:
     def test_assemble_calls_resolve_and_auto_allocate(self, sys_):
         """Test that assemble() calls both resolve_subsystems() and auto_allocate()."""
         sys_.resolve_subsystems = MagicMock(wraps=sys_.resolve_subsystems)
-        sys_.auto_allocate = MagicMock(wraps=sys_.auto_allocate)
+        sys_._auto_allocate = MagicMock(wraps=sys_._auto_allocate)
 
-        sys_.assemble()
+        sys_._assemble()
 
         sys_.resolve_subsystems.assert_called_once()
-        sys_.auto_allocate.assert_called_once()
+        sys_._auto_allocate.assert_called_once()
         assert sys_.system_assembled is True
 
     def test_assemble_empty(self, sys_):
-        sys_.assemble()
+        sys_._assemble()
         assert sys_.system_assembled is True
         assert sys_.pds == set()
 
@@ -187,7 +189,7 @@ class TestAssemble:
         sys_._add_subsystem(ss_built)
         sys_._add_subsystem(ss_not_built)
 
-        sys_.assemble()
+        sys_._assemble()
 
         ss_built.build.assert_not_called()
         ss_not_built.build.assert_called_once()
@@ -200,12 +202,12 @@ class TestAssemble:
         ss = make_subsystem(pds=[pd], mrs=[mr], channels=[ch])
         sys_._add_subsystem(ss)
 
-        sys_.assemble()
+        sys_._assemble()
 
     def test_assemble_sets_constructed_flag(self, sys_):
         ss = make_subsystem()
         sys_._add_subsystem(ss)
-        sys_.assemble()
+        sys_._assemble()
         assert sys_.system_assembled is True
 
     def test_assemble_processes_subsystems_in_order(self, sys_):
@@ -217,7 +219,7 @@ class TestAssemble:
         sys_._add_subsystem(ss1)
         sys_._add_subsystem(ss2)
 
-        sys_.assemble()
+        sys_._assemble()
 
         assert order == ["ss1", "ss2"]
 
@@ -231,7 +233,7 @@ class TestAutoAllocate:
 
         sys_._add_memory_region(mr_virtual)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         mr_virtual._set_paddr.assert_not_called()
 
@@ -243,7 +245,7 @@ class TestAutoAllocate:
 
         sys_._add_memory_region(mr_preallocated)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         mr_preallocated._set_paddr.assert_not_called()
 
@@ -276,7 +278,7 @@ class TestAutoAllocate:
         sys_._add_memory_region(mr_unallocated1)
         sys_._add_memory_region(mr_unallocated2)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Only unallocated physical regions should have _set_paddr called
         mr_virtual._set_paddr.assert_not_called()
@@ -288,7 +290,7 @@ class TestAutoAllocate:
         """Test that physical memory regions without paddr get allocated."""
         mr = MemoryRegion(sys_, "unallocated_mr", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should have been allocated
         assert mr.paddr is not None
@@ -300,7 +302,7 @@ class TestAutoAllocate:
     ):
         mr = MemoryRegion(sys_, "unallocated_mr_2_MiB", 0x200000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should have been allocated
         assert mr.paddr is not None
@@ -315,7 +317,7 @@ class TestAutoAllocate:
             sys_, "allocated_mr_2_MiB_fixed", 0x200000, paddr=0x7FE0_0000
         )
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should have been allocated
         assert mr.paddr is not None
@@ -335,7 +337,7 @@ class TestAutoAllocate:
         mr_unallocated1 = MemoryRegion(sys_, "unallocated_mr1", 0x1000, physical=True)
         mr_unallocated2 = MemoryRegion(sys_, "unallocated_mr2", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Only unallocated physical regions should have been allocated
         assert mr_virtual.paddr is None  # virtual, untouched
@@ -347,7 +349,7 @@ class TestAutoAllocate:
         """Test that allocation starts from paddr_top when no other regions exist."""
         mr = MemoryRegion(sys_, "region_a", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should allocate at paddr_top, page-aligned
         expected_paddr = sys_.paddr_top - 0x1000
@@ -361,7 +363,7 @@ class TestAutoAllocate:
         mr.size = 0x1234
 
         with pytest.raises(RuntimeError, match="page-unaligned"):
-            sys_.auto_allocate()
+            sys_._auto_allocate()
 
     def test_auto_allocate_between_two_preallocated_regions(self, sys_):
         """Test allocation into a gap between two preallocated regions."""
@@ -373,7 +375,7 @@ class TestAutoAllocate:
         # Unallocated region that should fit in the gap
         mr_unalloc = MemoryRegion(sys_, "gap_region", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should allocate in the gap at 0x7000_1000 (page-aligned)
         assert mr_unalloc.paddr == 0x7000_1000
@@ -384,7 +386,7 @@ class TestAutoAllocate:
         mr2 = MemoryRegion(sys_, "region_b", 0x1000, physical=True)
         mr3 = MemoryRegion(sys_, "region_c", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # All should have been allocated
         assert mr1.paddr is not None
@@ -401,7 +403,7 @@ class TestAutoAllocate:
         mr_pre = MemoryRegion(sys_, "preallocated", 0x1000, paddr=0x7000_1000)
         mr_unalloc = MemoryRegion(sys_, "unallocated", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Preallocated should not be touched
         assert mr_pre.paddr == 0x7000_1000
@@ -414,7 +416,7 @@ class TestAutoAllocate:
         mr_pre = MemoryRegion(sys_, "preallocated", 0x1000, paddr=0x7000_0000)
         mr_unalloc = MemoryRegion(sys_, "unallocated", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Unallocated should be placed above preallocated with paddr_top=8000_0000
         assert mr_unalloc.paddr is not None
@@ -428,7 +430,7 @@ class TestAutoAllocate:
         mr_low = MemoryRegion(sys_, "low", 0x1000, paddr=0x7000_0000)
         mr_unalloc = MemoryRegion(sys_, "unallocated", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should allocate in the gap at 0x7000_2000-0x7000_3000 (the higher gap)
         assert mr_unalloc.paddr == 0x7000_2000
@@ -441,7 +443,7 @@ class TestAutoAllocate:
         # Region that's too large for the gap between pre1 and pre2
         mr_unalloc = MemoryRegion(sys_, "unallocated", 0x3000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Should allocate below the lowest preallocated region
         assert mr_unalloc.paddr is not None
@@ -452,7 +454,7 @@ class TestAutoAllocate:
         mr_zebra = MemoryRegion(sys_, "zebra", 0x1000, physical=True)
         mr_apple = MemoryRegion(sys_, "apple", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Both should be allocated
         assert mr_zebra.paddr is not None
@@ -463,7 +465,7 @@ class TestAutoAllocate:
 
     def test_auto_allocate_empty_system(self, sys_):
         """Test that auto_allocate handles empty system gracefully."""
-        sys_.auto_allocate()
+        sys_._auto_allocate()
         # Should not raise any errors
 
     def test_auto_allocate_all_preallocated(self, sys_):
@@ -471,7 +473,7 @@ class TestAutoAllocate:
         mr1 = MemoryRegion(sys_, "region1", 0x1000, paddr=0x7000_0000)
         mr2 = MemoryRegion(sys_, "region2", 0x1000, paddr=0x7000_1000)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # None should have been modified
         assert mr1.paddr == 0x7000_0000
@@ -482,7 +484,7 @@ class TestAutoAllocate:
         mr_virtual = MemoryRegion(sys_, "virtual", 0x1000, physical=False)
         mr_physical = MemoryRegion(sys_, "physical", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Virtual region should not be touched
         assert mr_virtual.paddr is None
@@ -497,7 +499,7 @@ class TestAutoAllocate:
         mr1 = MemoryRegion(sys_, "region_a", 0x1000, physical=True)
         mr2 = MemoryRegion(sys_, "region_b", 0x1000, physical=True)
 
-        sys_.auto_allocate()
+        sys_._auto_allocate()
 
         # Both allocated
         assert mr1.paddr is not None
@@ -529,7 +531,7 @@ class TestRender:
     def test_render_does_not_reassemble_when_constructed(self, sys_):
         ss = make_subsystem()
         sys_._add_subsystem(ss)
-        sys_.assemble()
+        sys_._assemble()
         ss.build.reset_mock()
 
         sys_.render()
@@ -574,57 +576,96 @@ class TestWriteXmlFile:
         with patch.object(
             sys_, "render", return_value=et.Element("system")
         ) as mock_render:
-            sys_.write_xml_file(str(out))
+            sys_.write_xml_and_config(str(out))
             mock_render.assert_called_once()
 
     def test_write_xml_file_produces_valid_xml(self, sys_, tmp_path):
-        # End-to-end on an empty (but constructed) system: file must parse back.
-        sys_.state = SystemState.FINAL
         out = tmp_path / "sys.xml"
 
-        sys_.write_xml_file(str(out))
+        sys_.write_xml_and_config(str(out))
 
         assert out.exists()
         tree = et.parse(str(out))
         assert tree.getroot().tag == "system"
 
     def test_write_xml_file_writes_declaration(self, sys_, tmp_path):
-        sys_.state = SystemState.FINAL
         out = tmp_path / "sys.xml"
 
-        sys_.write_xml_file(str(out))
+        sys_.write_xml_and_config(str(out))
 
         content = out.read_text(encoding="utf-8")
         assert content.startswith("<?xml")
 
 
+class TestMakeConfigStructs:
+    @pytest.fixture
+    def resolver(self):
+        with patch("acacia.system.ConfigStructResolver") as mock_resolver:
+            yield mock_resolver
+
+    def test_patch_twice_before_xml(self, sys_, resolver, tmp_path):
+        sys_._make_config_structs(tmp_path)
+        sys_._make_config_structs(tmp_path)
+        assert resolver.return_value.resolve_and_create_all.call_count == 2
+
+    def test_patch_after_write_xml_file_fails(self, sys_, resolver, tmp_path):
+        sys_.write_xml_and_config(tmp_path / "sys.xml", patch_elfs=False)
+
+        with pytest.raises(AcaciaSystemError, match="Cannot patch ELFs"):
+            sys_._make_config_structs(tmp_path)
+
+    def test_freestanding_needs_pd(self, sys_):
+        with pytest.raises(ValueError, match="target PD"):
+            sys_.add_freestanding_config_struct(ConfigStruct({}, "t", "s", empty=True))
+
+    @pytest.mark.parametrize(
+        "state", [SystemState.ASSEMBLY, SystemState.ALLOCATION, SystemState.FINAL]
+    )
+    def test_freestanding_after_assembly_fails(self, sys_, state):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        sys_.state = state
+        with pytest.raises(AcaciaSystemError, match="after assembly"):
+            sys_.add_freestanding_config_struct(
+                ConfigStruct({}, "t", "s", pd=pd, empty=True)
+            )
+        assert not sys_.freestanding_structs
+
+    def test_freestanding_added_twice_fails(self, sys_):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        struct = ConfigStruct({}, "t", "s", pd=pd, empty=True)
+        sys_.add_freestanding_config_struct(struct)
+        with pytest.raises(ValueError, match="already added"):
+            sys_.add_freestanding_config_struct(struct)
+
+    def test_freestanding_passed_to_resolver(self, sys_, resolver, tmp_path):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        ss_struct = ConfigStruct({}, "t", "a", pd=pd, empty=True)
+        free_struct = ConfigStruct({}, "t", "b", pd=pd, empty=True)
+        ss = make_subsystem(built=True)
+        ss.generate_config_structs.return_value = [ss_struct]
+        sys_._add_subsystem(ss)
+        sys_.add_freestanding_config_struct(free_struct)
+
+        sys_._make_config_structs(tmp_path)
+
+        resolver.return_value.add_structs.assert_called_once_with(
+            [ss_struct, free_struct]
+        )
+
+    def test_freestanding_also_in_subsystem_fails(self, sys_, resolver, tmp_path):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        struct = ConfigStruct({}, "t", "a", pd=pd, empty=True)
+        ss = make_subsystem(built=True)
+        ss.generate_config_structs.return_value = [struct]
+        sys_._add_subsystem(ss)
+        sys_.add_freestanding_config_struct(struct)
+
+        with pytest.raises(AcaciaSystemError, match="simultaneously"):
+            sys_._make_config_structs(tmp_path)
+        resolver.return_value.add_structs.assert_not_called()
+
+
 class TestSystemStateProperties:
-    # This is a bit silly, but at least it will catch gremlins
-    def test_state_progression_properties(self, sys_):
-        # Initially in SPECIFICATION
-        assert sys_.state == SystemState.SPECIFICATION
-        assert sys_.manual_alloc_allowed is True
-        assert sys_.microkit_alloc_allowed is True
-        assert sys_.system_assembled is False
-
-        # Transition to ASSEMBLY
-        sys_.state = SystemState.ASSEMBLY
-        assert sys_.manual_alloc_allowed is False
-        assert sys_.microkit_alloc_allowed is True
-        assert sys_.system_assembled is False
-
-        # Transition to ALLOCATION
-        sys_.state = SystemState.ALLOCATION
-        assert sys_.manual_alloc_allowed is False
-        assert sys_.microkit_alloc_allowed is True
-        assert sys_.system_assembled is True
-
-        # Transition to FINAL
-        sys_.state = SystemState.FINAL
-        assert sys_.manual_alloc_allowed is False
-        assert sys_.microkit_alloc_allowed is False
-        assert sys_.system_assembled is True
-
     def test_manual_alloc_allowed_only_in_specification(self, sys_):
         sys_.state = SystemState.SPECIFICATION
         assert sys_.manual_alloc_allowed is True
@@ -646,7 +687,7 @@ class TestSystemStateProperties:
         assert sys_.microkit_alloc_allowed is True
 
         sys_.state = SystemState.ALLOCATION
-        assert sys_.microkit_alloc_allowed is True
+        assert sys_.microkit_alloc_allowed is False
 
         sys_.state = SystemState.FINAL
         assert sys_.microkit_alloc_allowed is False

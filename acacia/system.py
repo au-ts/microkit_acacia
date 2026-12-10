@@ -9,7 +9,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, List, Optional, Set
 
 from .arch import Arch, ArchID
-from .configstruct import ConfigStructResolver
+from .configstruct import ConfigStruct, ConfigStructResolver
 from .dtb import DeviceTreeBlob
 from .subsystem import Subsystem, SubsystemBuildError
 from .util import require_positive
@@ -31,7 +31,8 @@ class SystemState(Enum):
         Specification : Metaprogram still adding new things / YAML being parsed
         Assembly: All things added, Acacia starts to put together subsystems
         Allocation: Subsystems assembled. Allocate final objects (unassigned paddrs)
-        Final: Acacia is done. Calling terminal actions no longer has an effect
+        Final: Acacia is done. XML generated, ELFs patched, etc.
+               Calling terminal actions no longer has an effect
 
     The specication stage is the most permissive, allowing users to manually assign
     sensitive things like map virtual addresses or channel IDs. Manual assignment of
@@ -39,10 +40,11 @@ class SystemState(Enum):
     once subsystems build, it must be an invariant that automatic allocation always
     succeeds.
 
-    The assembly state is triggered by calling a *terminal action* (write_xml_file
-    or create_config_structs).
+    The assembly state is triggered by calling a *terminal action* (write_xml_and_config(),
+    render(), or private methods `_assemble()` / `_make_config_structs()`).
 
-    Once in the final state, all subsystems are considered "finished".
+    Once in the final state, all subsystems are considered "finished" and Acacia no
+    longer permits any changes to the system.
     """
 
     SPECIFICATION = 0
@@ -59,13 +61,17 @@ class System:
     For end-users, the System is an object that is used to create most Microkit primitives and
     all Acacia subsystems.
 
-    `System` exposes the two terminal actions in Acacia:
-    * `make_config_structs` -> For all subsystems, create data blobs for their `ConfigStruct`s.
-    * `write_xml_file` -> Create a Microkit XML file containing all elements in the `System`.
+    `System` exposes the two public terminal actions in Acacia:
+    * `write_xml_and_config` -> For all `ConfigStructs`, create data blobs for their `ConfigStruct`s
+                                and generate a Microkit XML file. If specified, also copy ELFs
+                                and patch them with objcopy.
+    * `render()` -> Return the current XML of the system. This will trigger assembly, but doesn't
+                    finalise the system.
 
     Calling either of these actions will cause the `System` to "assemble" ... this involves
     several internal steps, after which no further Microkit elements or subsystems can be
-    instantiated.
+    instantiated. You can still modify configuration for existing elements until XML is
+    generated.
 
     Assembly performs the following steps in the following order:
     1. Subsystem resolution. For each `Subsystem`, invoke their `build` method to finalise them.
@@ -76,11 +82,16 @@ class System:
     Both of these steps are completed strictly BEFORE generating config structs. This ensures that
     all addresses, IDs, etc. are evaluated before we try save configuration data.
 
-    Note: Calling `write_xml_file` will NOT automatically generate config structs.
+    `dwarfdump_name` and `objcopy_name` select the LLVM tools used for config structs.
     """
 
     def __init__(
-        self, sys_arch: Arch, paddr_top: int, dtb: Optional[DeviceTreeBlob] = None
+        self,
+        sys_arch: Arch,
+        paddr_top: int,
+        dtb: Optional[DeviceTreeBlob] = None,
+        dwarfdump_name: str = "llvm-dwarfdump",
+        objcopy_name: str = "llvm-objcopy",
     ):
         # Physical MRs are allocated downwards from paddr_top, so it must be above zero.
         require_positive(paddr_top, "System paddr_top")
@@ -95,8 +106,11 @@ class System:
         self.channels: Set["Channel"] = set()
         self.io_spaces: Set["IOAddressSpace"] = set()
         self.subsystems: List[Subsystem] = []
+        self.freestanding_structs: Set[ConfigStruct] = set()
         self.state = SystemState.SPECIFICATION
         self.dtb = dtb
+        self.dwarfdump_name = dwarfdump_name
+        self.objcopy_name = objcopy_name
 
     @property
     def pds(self) -> Set["ProtectionDomain"]:
@@ -114,6 +128,28 @@ class System:
             pds.add(pd)
             to_check.extend(pd.children)
         return pds
+
+    def add_freestanding_config_struct(self, c: ConfigStruct):
+        """
+        Add a ConfigStruct to the system outside of a subsystem. You should only use
+        this in the event that you need to add a ConfigStruct in your metaprogram, before
+        the assembly stage begins.
+
+        Acacia will throw an exception if a ConfigStruct that belongs to a subsystem also
+        was added here.
+
+        ConfigStructs here must be top-level; i.e. it must point to a PD and not be nested
+        in another ConfigStruct.
+        """
+        if not self.manual_alloc_allowed:
+            raise AcaciaSystemError(
+                "Cannot add freestanding config structs after assembly!"
+            )
+        if c.pd is None:
+            raise ValueError("Freestanding config structs must have a target PD!")
+        if c in self.freestanding_structs:
+            raise ValueError(f"{c} is already added as a freestanding struct!")
+        self.freestanding_structs.add(c)
 
     def _add_pd(self, pd: "ProtectionDomain"):
         self._top_level_pds.add(pd)
@@ -134,13 +170,12 @@ class System:
             )
         self.subsystems.append(subsystem)
 
-    def assemble(self):
+    def _assemble(self):
         """
         Run all automated connection steps.
         1. Resolve subsystems and connect their clients.
         2. Allocate any memory addresses that are not assigned yet,
         """
-
         # Set stage to ASSEMBLY to disable manual specification of vaddrs in memory.py
         # and IDs in pd.py
         self.state = SystemState.ASSEMBLY
@@ -149,10 +184,7 @@ class System:
         # allocate AFTER subsystems are built to make sure we don't miss anything.
         # Set allocation stage ... currently unused.
         self.state = SystemState.ALLOCATION
-        self.auto_allocate()
-
-        # Mark state as FINAL ... we are done!
-        self.state = SystemState.FINAL
+        self._auto_allocate()
 
     def resolve_subsystems(self):
         """
@@ -169,7 +201,7 @@ class System:
             except Exception as e:
                 raise AcaciaSystemError(f"{s} failed to build!") from e
 
-    def auto_allocate(self):
+    def _auto_allocate(self):
         """
         Allocate all un-allocated memory and other resources which can be left
         blank for automatic assignment.
@@ -257,46 +289,23 @@ class System:
                 )
             mr._set_paddr(next_paddr)
 
-    def make_config_structs(
-        self, build_dir: pathlib.Path = pathlib.Path("./"), dump: bool = False
-    ):
-        """
-        Generate config struct data blobs for all Subsystems and patch them into
-        ELFs if flagged (currently WIP, manual objcopies in Makefile needed for now
-        https://github.com/au-ts/microkit_acacia/issues/47
-        https://github.com/au-ts/microkit_acacia/issues/48
-        )
-
-        All data blobs are placed in the provided `build_dir`.
-
-        For debugging purposes, set `dump=True` to generate a human-readable JSON file
-        named identically to each data blob. This is a helpful way to check if your
-        config serialisation works correctly.
-
-        This is a TERMINAL ACTION - it will cause this System to assemble itself and
-        prevent any additional elements from being added to the system.
-        """
-        # We can't get config structs until assembled
-        if self.state != SystemState.FINAL:
-            self.assemble()
-        # TODO: support big endian?
-        resolver = ConfigStructResolver(build_dir, endian="little")
-        for s in self.subsystems:
-            resolver.add_structs(s.generate_config_structs())
-        resolver.resolve_and_create_all(dump)
-
     def render(self) -> et.Element:
         """
         Render the XML hierarchically for all Microkit elements in the system. All
         elements render themselves and their child elements. This is called automatically
-        by `write_xml_file` and shouldn't be called manually unless you need the `ElementTree`
+        by `write_xml_and_config` and **shouldn't be called manually** unless you need the `ElementTree`
         for some unusual usage.
+
+        You can safely call this method after calling write_xml_and_config to get the final
+        XML element tree.
 
         This is a TERMINAL ACTION - it will cause this System to assemble itself and
         prevent any additional elements from being added to the system.
+
+        Be warned that this method does NOT trigger config struct patching.
         """
-        if self.state != SystemState.FINAL:
-            self.assemble()
+        if not self.system_assembled:
+            self._assemble()
         system = et.Element("system")
 
         # QoL: sort memory everything by name
@@ -324,19 +333,94 @@ class System:
 
         return system
 
-    def write_xml_file(self, path: pathlib.Path):
+    def _make_config_structs(
+        self, build_dir: pathlib.Path, dump: bool = False, patch_elfs: bool = True
+    ):
         """
-        Write a Microkit XML file to `path`.
+        For each subsystem, create config struct data blobs. If patch_elfs=True, also
+        create copies of ELFs as needed and objcopy the data blobs into them.
 
         This is a TERMINAL ACTION - it will cause this System to assemble itself and
         prevent any additional elements from being added to the system.
+
+        This should not be used directly, use `write_xml_and_config` instead.
         """
+        # NOTE: this method exists to help us test more granularly... I'm not
+        # intending to make write_xml_and_config a facade.
+        if patch_elfs and self.state == SystemState.FINAL:
+            raise AcaciaSystemError(
+                "Cannot patch ELFs if prog images are already finalised in XML!"
+            )
+
+        # Create config structs first
+        if not self.system_assembled:
+            self._assemble()
+        resolver = ConfigStructResolver(
+            build_dir,
+            endian="little",
+            dwarfdump_name=self.dwarfdump_name,
+            objcopy_name=self.objcopy_name,
+        )
+        ss_structs = []
+        for s in self.subsystems:
+            ss_structs.extend(s.generate_config_structs())
+
+        # Freestanding structs should never also be in subsystems
+        for f in self.freestanding_structs:
+            if f in ss_structs:
+                raise AcaciaSystemError(
+                    f"{f} was simultaneously declared as freestanding "
+                    "and in a subsystem!"
+                )
+        resolver.add_structs(ss_structs + list(self.freestanding_structs))
+
+        # Resolve and create all will change the names of all prog images if patch_elfs=True
+        resolver.resolve_and_create_all(dump, patch_elfs)
+
+    def write_xml_and_config(
+        self,
+        xml_path: pathlib.Path,
+        build_dir: pathlib.Path = pathlib.Path("./"),
+        *,
+        dump: bool = False,
+        patch_elfs: bool = True,
+    ) -> et.Element:
+        """
+        Write a Microkit XML file to `xml_path` and emit all config structs
+        to build_dir, returning the XML element tree that was written to
+        `xml_path`. This makes .data blobs for each config struct and also
+        creates patched ELF copies if `patch_elfs=True`.
+
+        For debugging purposes, set `dump=True` to generate a human-readable JSON file
+        named identically to each config data blob.
+
+        If `patch_elfs` is specified, PDs containing ConfigStructs with have their program
+        images copied, and ConfigStructs belonging to the PDs will be objcopied into the
+        resulting copy. In this case, the prog_image field of the PD will be updated to
+        point to the copy. The original ELFs are never modified by Acacia.
+
+        This is a TERMINAL ACTION - it will cause this System to assemble itself and
+        prevent any additional elements from being added to the system. The system
+        will be in the FINAL state after this and Acacia will disallow further changes.
+        """
+        if self.state == SystemState.FINAL:
+            raise AcaciaSystemError("Cannot write XML and config multiple times!")
+
+        self._make_config_structs(build_dir, dump=dump, patch_elfs=patch_elfs)
+
+        # XML
         xml = self.render()
         et.indent(xml, level=0)
 
         tree = et.ElementTree(xml)
         et.indent(tree, space="    ", level=0)
-        tree.write(path, encoding="utf-8", xml_declaration=True)
+        tree.write(xml_path, encoding="utf-8", xml_declaration=True)
+
+        # Mark state as FINAL ... we are done!
+        # The XML is written, so we gate any changes to it. I.e. no patching
+        # config structs after writing XML sans patching.
+        self.state = SystemState.FINAL
+        return xml
 
     @property
     def microkit_alloc_allowed(self) -> bool:
@@ -344,8 +428,11 @@ class System:
         Return True if allocating Microkit objects is allowed.
         I.e. has the system fully finished assembling and has made
         XML or config structs?
+
+        This is intended to be used only by Acacia Microkit elements (MRs, PDs,
+        channels, etc.) internally.
         """
-        return self.state != SystemState.FINAL
+        return not self.system_assembled
 
     @property
     def manual_alloc_allowed(self) -> bool:
@@ -365,7 +452,7 @@ class System:
         """
         Return true if the assembly stage is completed.
         """
-        return not self.state in (SystemState.SPECIFICATION, SystemState.ASSEMBLY)
+        return self.state not in (SystemState.SPECIFICATION, SystemState.ASSEMBLY)
 
     def __repr__(self) -> str:
         return (
