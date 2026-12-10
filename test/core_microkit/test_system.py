@@ -603,13 +603,10 @@ class TestMakeConfigStructs:
         with patch("acacia.system.ConfigStructResolver") as mock_resolver:
             yield mock_resolver
 
-    def test_patch_twice_fails(self, sys_, resolver, tmp_path):
+    def test_patch_twice_before_xml(self, sys_, resolver, tmp_path):
         sys_._make_config_structs(tmp_path)
-        resolver.reset_mock()
-
-        with pytest.raises(AcaciaSystemError, match="Cannot patch ELFs"):
-            sys_._make_config_structs(tmp_path)
-        resolver.assert_not_called()
+        sys_._make_config_structs(tmp_path)
+        assert resolver.return_value.resolve_and_create_all.call_count == 2
 
     def test_patch_after_write_xml_file_fails(self, sys_, resolver, tmp_path):
         sys_.write_xml_and_config(tmp_path / "sys.xml", patch_elfs=False)
@@ -620,6 +617,25 @@ class TestMakeConfigStructs:
     def test_freestanding_needs_pd(self, sys_):
         with pytest.raises(ValueError, match="target PD"):
             sys_.add_freestanding_config_struct(ConfigStruct({}, "t", "s", empty=True))
+
+    @pytest.mark.parametrize(
+        "state", [SystemState.ASSEMBLY, SystemState.ALLOCATION, SystemState.FINAL]
+    )
+    def test_freestanding_after_assembly_fails(self, sys_, state):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        sys_.state = state
+        with pytest.raises(AcaciaSystemError, match="after assembly"):
+            sys_.add_freestanding_config_struct(
+                ConfigStruct({}, "t", "s", pd=pd, empty=True)
+            )
+        assert not sys_.freestanding_structs
+
+    def test_freestanding_added_twice_fails(self, sys_):
+        pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)
+        struct = ConfigStruct({}, "t", "s", pd=pd, empty=True)
+        sys_.add_freestanding_config_struct(struct)
+        with pytest.raises(ValueError, match="already added"):
+            sys_.add_freestanding_config_struct(struct)
 
     def test_freestanding_passed_to_resolver(self, sys_, resolver, tmp_path):
         pd = ProtectionDomain(sys_, "pd", "pd.elf", priority=1)

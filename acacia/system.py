@@ -111,9 +111,6 @@ class System:
         self.dtb = dtb
         self.dwarfdump_name = dwarfdump_name
         self.objcopy_name = objcopy_name
-        # Set once XML is written
-        # After this, patching would leave the XML pointing at the wrong ELFs!
-        self.prog_images_final = False
 
     @property
     def pds(self) -> Set["ProtectionDomain"]:
@@ -135,7 +132,8 @@ class System:
     def add_freestanding_config_struct(self, c: ConfigStruct):
         """
         Add a ConfigStruct to the system outside of a subsystem. You should only use
-        this in the event that you need to add a ConfigStruct in your metaprogram.
+        this in the event that you need to add a ConfigStruct in your metaprogram, before
+        the assembly stage begins.
 
         Acacia will throw an exception if a ConfigStruct that belongs to a subsystem also
         was added here.
@@ -143,10 +141,14 @@ class System:
         ConfigStructs here must be top-level; i.e. it must point to a PD and not be nested
         in another ConfigStruct.
         """
-        if self.state == SystemState.FINAL:
-            raise AcaciaSystemError("Cannot add config structs to a finalised system!")
+        if not self.manual_alloc_allowed:
+            raise AcaciaSystemError(
+                "Cannot add freestanding config structs after assembly!"
+            )
         if c.pd is None:
             raise ValueError("Freestanding config structs must have a target PD!")
+        if c in self.freestanding_structs:
+            raise ValueError(f"{c} is already added as a freestanding struct!")
         self.freestanding_structs.add(c)
 
     def _add_pd(self, pd: "ProtectionDomain"):
@@ -336,7 +338,7 @@ class System:
         """
         # NOTE: this method exists to help us test more granularly... I'm not
         # intending to make write_xml_and_config a facade.
-        if patch_elfs and self.prog_images_final:
+        if patch_elfs and self.state == SystemState.FINAL:
             raise AcaciaSystemError(
                 "Cannot patch ELFs if prog images are already finalised in XML!"
             )
@@ -364,14 +366,13 @@ class System:
         resolver.add_structs(ss_structs + list(self.freestanding_structs))
 
         # Resolve and create all will change the names of all prog images if patch_elfs=True
-        if patch_elfs:
-            self.prog_images_final = True
         resolver.resolve_and_create_all(dump, patch_elfs)
 
     def write_xml_and_config(
         self,
         xml_path: pathlib.Path,
         build_dir: pathlib.Path = pathlib.Path("./"),
+        *,
         dump: bool = False,
         patch_elfs: bool = True,
     ) -> et.Element:
@@ -384,10 +385,10 @@ class System:
         For debugging purposes, set `dump=True` to generate a human-readable JSON file
         named identically to each config data blob.
 
-        Copying ELFS necessitates updating the `.prog_image` of every PD patched, since
-        the original prog_image no longer points to the ELF we updated.
-        We name copies as `pd.unique_elf_copy_name()`.
-        PDs without config structs keep their original `prog_image`.
+        If `patch_elfs` is specified, PDs containing ConfigStructs with have their program
+        images copied, and ConfigStructs belonging to the PDs will be objcopied into the
+        resulting copy. In this case, the prog_image field of the PD will be updated to
+        point to the copy. The original ELFs are never modified by Acacia.
 
         This is a TERMINAL ACTION - it will cause this System to assemble itself and
         prevent any additional elements from being added to the system. The system
@@ -406,11 +407,10 @@ class System:
         et.indent(tree, space="    ", level=0)
         tree.write(xml_path, encoding="utf-8", xml_declaration=True)
 
-        # Mark state as FINAL and set prog images as final... we are done!
+        # Mark state as FINAL ... we are done!
         # The XML is written, so we gate any changes to it. I.e. no patching
         # config structs after writing XML sans patching.
         self.state = SystemState.FINAL
-        self.prog_images_final = True
         return xml
 
     @property
