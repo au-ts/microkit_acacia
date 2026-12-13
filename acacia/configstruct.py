@@ -7,8 +7,7 @@ import os
 import pathlib
 import re
 import subprocess
-from collections.abc import Iterable, Sized
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional
 
 
 def _extract_dwarf_int(value: str) -> int:
@@ -170,6 +169,17 @@ class CType:
             self.attributes.get("declaration")
             == "true"
         )
+
+    @property
+    def members(self) -> list[int]:
+        """
+        The IDs of child CTypes that are member types.
+        For serialisation of a structure type, we only need to consider structure type members as these correspond to
+        the data members of a struct.
+        """
+        return [
+            child for child in self.children if self.ctypes[child].tag_type == "member"
+        ]
 
     def calc_byte_size(self) -> int:
         """
@@ -787,7 +797,7 @@ class ConfigStructResolver:
                     )
 
                 member_types = list(
-                    type_match.ctypes[child_id] for child_id in type_match.children
+                    type_match.ctypes[child_id] for child_id in type_match.members
                 )
                 member_names = set(m.name for m in member_types)
 
