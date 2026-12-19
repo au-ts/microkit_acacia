@@ -612,6 +612,20 @@ class ConfigStructResolver:
                 f"No LLVM DwarfDump! Make sure {self.dwarfdump_name} is on your PATH"
             ) from e
 
+    def find_type_size(self, target_file: str, type_name: str) -> int:
+        if target_file not in self.files:
+            self.files[target_file] = self.resolve_target_file(
+                target_file
+            )
+
+        target_type = find_ctype_by_name(self.files[target_file], type_name)
+        if target_type is None:
+            raise ValueError(f"Could not find type {type_name} in target file {target_file} when attempting to determine type size")
+
+        target_type = target_type.find_base_type()
+
+        return target_type.calc_byte_size()
+
     def add_struct(self, s: ConfigStruct):
         """
         Add a configuration struct to the resolver.

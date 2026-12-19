@@ -92,6 +92,7 @@ class System:
         dtb: Optional[DeviceTreeBlob] = None,
         dwarfdump_name: str = "llvm-dwarfdump",
         objcopy_name: str = "llvm-objcopy",
+        build_dir: pathlib.Path = pathlib.Path("./"),
     ):
         # Physical MRs are allocated downwards from paddr_top, so it must be above zero.
         require_positive(paddr_top, "System paddr_top")
@@ -114,6 +115,13 @@ class System:
         # Set once XML is written
         # After this, patching would leave the XML pointing at the wrong ELFs!
         self.prog_images_final = False
+
+        self.resolver = ConfigStructResolver(
+            build_dir,
+            endian="little",
+            dwarfdump_name=self.dwarfdump_name,
+            objcopy_name=self.objcopy_name,
+        )
 
     @property
     def pds(self) -> Set["ProtectionDomain"]:
@@ -331,8 +339,11 @@ class System:
 
         return system
 
+    def find_type_size(self, target_file: str, type_name: str) -> int:
+        return self.resolver.find_type_size(target_file, type_name)
+
     def _make_config_structs(
-        self, build_dir: pathlib.Path, dump: bool = False, patch_elfs: bool = True
+        self, dump: bool = False, patch_elfs: bool = True
     ):
         """
         For each subsystem, create config struct data blobs. If patch_elfs=True, also
@@ -353,12 +364,7 @@ class System:
         # Create config structs first
         if not self.system_assembled:
             self._assemble()
-        resolver = ConfigStructResolver(
-            build_dir,
-            endian="little",
-            dwarfdump_name=self.dwarfdump_name,
-            objcopy_name=self.objcopy_name,
-        )
+
         ss_structs = []
         for s in self.subsystems:
             ss_structs.extend(s.generate_config_structs())
@@ -370,17 +376,16 @@ class System:
                     f"{f} was simultaneously declared as freestanding "
                     "and in a subsystem!"
                 )
-        resolver.add_structs(ss_structs + list(self.freestanding_structs))
+        self.resolver.add_structs(ss_structs + list(self.freestanding_structs))
 
         # Resolve and create all will change the names of all prog images if patch_elfs=True
         if patch_elfs:
             self.prog_images_final = True
-        resolver.resolve_and_create_all(dump, patch_elfs)
+        self.resolver.resolve_and_create_all(dump, patch_elfs)
 
     def write_xml_and_config(
         self,
         xml_path: pathlib.Path,
-        build_dir: pathlib.Path = pathlib.Path("./"),
         dump: bool = False,
         patch_elfs: bool = True,
     ) -> et.Element:
@@ -405,7 +410,7 @@ class System:
         if self.state == SystemState.FINAL:
             raise AcaciaSystemError("Cannot write XML and config multiple times!")
 
-        self._make_config_structs(build_dir, dump=dump, patch_elfs=patch_elfs)
+        self._make_config_structs(dump=dump, patch_elfs=patch_elfs)
 
         # XML
         xml = self.render()
